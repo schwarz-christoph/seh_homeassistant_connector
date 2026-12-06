@@ -1,8 +1,18 @@
 # CAPTRON SEH11 für Home Assistant
 
-Der Connector läuft als eigener Dienst und verbindet einen SEH11 mit Home Assistant über einen gemeinsamen MQTT-Broker. Home Assistant legt den Hub und jeden registrierten SMC-Taster über MQTT Discovery an. Der Hub zeigt Firmware, Verbindung und Anlernstatus. Ein SMC liefert ein Berührungsereignis und bietet Ringfarbe, Ringeffekt, Display, Berührungssperre und Adressanzeige.
+Der Connector verbindet einen CAPTRON SEH11 mit Home Assistant über MQTT. Der Hub zeigt Firmware, Verbindung und Anlernstatus. Ein SMC liefert ein Berührungsereignis und bietet Ringfarbe, Ringeffekt, Display, Berührungssperre und Adressanzeige.
 
-## Einrichten
+## Über den Home-Assistant-Marketplace installieren
+
+1. In Home Assistant **Einstellungen → Marketplace → Über Link hinzufügen** öffnen. `schwarz-christoph/seh_homeassistant_connector` eingeben und **CAPTRON SEH11** installieren. Falls Home Assistant nach dem Inhaltstyp fragt, **Integration** auswählen.
+2. Unter **Einstellungen → Geräte & Dienste** die Integration **MQTT** mit dem Broker verbinden, auf dem der SEH11 angemeldet ist. MQTT Discovery muss aktiviert sein.
+3. Unter **Integration hinzufügen** nach **CAPTRON SEH11** suchen. Device-ID und Produktsegment des Hubs genau wie im MQTT-Topic eingeben. Bereits adressierte SMC-Taster mit Adresse und optionalem Namen eintragen, einen pro Zeile, etwa `1000 Flur`.
+4. Unter **Einstellungen → Geräte & Dienste → MQTT → Geräte** erscheinen der Hub und die registrierten Taster. Von dort aus lassen sich neue Taster anlernen. Wenn Home Assistant nach der Installation einen Neustart anbietet, diesen zuerst ausführen.
+
+Die Integration nutzt Home Assistants MQTT-Verbindung. Für denselben Hub jeweils eine Instanz des Connectors betreiben.
+
+<!-- ha-marketplace:exclude-start -->
+## Als eigenständigen Dienst ausführen
 
 1. In Home Assistant unter **Einstellungen → Geräte & Dienste** die Integration **MQTT** mit dem vorhandenen Broker verbinden. Der SEH11 muss beim selben Broker angemeldet sein. In der Beispielkonfiguration steht `10.20.0.15`. Verwende diese Adresse, wenn der Broker dort läuft.
 2. Auf einem Rechner, der den Broker erreicht, das Repository öffnen und die Einstellungen kopieren.
@@ -36,6 +46,7 @@ Der Connector läuft als eigener Dienst und verbindet einen SEH11 mit Home Assis
 6. In Home Assistant unter **Einstellungen → Geräte & Dienste → MQTT → Geräte** den Hub öffnen. Sobald seine Verbindung aktiv ist, bei einem vorhandenen Taster zweimal getrennt drücken und bei **Berührung** nachsehen, ob beide Ereignisse ankommen. Anschließend lassen sich Automationen auf dieses Ereignis auslösen.
 
 Bei einem abweichenden Discovery-Präfix kann `HA_DISCOVERY_PREFIX` in `.env` gesetzt werden. Für TLS `MQTT_TLS=true` und den passenden Broker-Port setzen. Bei einer privaten CA zeigt `MQTT_CA_CERT` auf die CA-Datei. Im Docker-Betrieb muss diese Datei zusätzlich in den Container eingebunden sein.
+<!-- ha-marketplace:exclude-end -->
 
 ## Neue Taster anlernen
 
@@ -45,7 +56,7 @@ Bei einem abweichenden Discovery-Präfix kann `HA_DISCOVERY_PREFIX` in `.env` ge
 
 Der Anlernstatus zeigt die reservierte Adresse. Jede Phase wartet bis zu 90 Sekunden. Nach einem Timeout oder Neustart bleibt die Adresse reserviert. Wenn der Taster bereits adressiert wurde, mit **Testdruck vorbereiten** fortfahren. Andernfalls mit **Anlernen starten** dieselbe Adresse erneut anbieten. Das SDK beschreibt keinen Abbruchbefehl für eine ausstehende Hardware-Adressvergabe. Solange eine Adresse reserviert ist, verarbeitet der Connector ausschließlich den Testdruck für die Registrierung und pausiert die regulären HA-Tasterereignisse. Beim ersten Anlernversuch empfiehlt sich ein einzeln angeschlossener Testtaster, bis das Verhalten der vorhandenen Firmware bekannt ist.
 
-Tasterzuordnungen und gewünschte Einstellungen liegen in `data/state.json`. Das Verzeichnis im Docker-Setup bleibt bei einem Container-Neustart erhalten. Pro Hub einen Connector mit eigenem Datenverzeichnis betreiben.
+Die Marketplace-Integration speichert Tasterzuordnungen und Einstellungen im Konfigurationsverzeichnis von Home Assistant. Beim eigenständigen Dienst liegen sie in `data/state.json`. Das eingebundene Datenverzeichnis bleibt bei einem Container-Neustart erhalten.
 
 ## Funktionsumfang und Prüfung
 

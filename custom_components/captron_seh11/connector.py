@@ -91,6 +91,11 @@ class Connector:
         self.name = config.get("name", f"CAPTRON {product} {device_id}")
         self.captron = f"captron.com/{product}/nd/{device_id}"
         self.topic = f"captron_ha/{product}/{device_id}"
+        self.input_topics = (
+            f"{self.captron}/Pub/MAM",
+            f"{self.captron}/Pub/Data/Smc",
+            f"{self.topic}/set/#",
+        )
         self.ha = discovery_prefix
         self.state_path = state_path
         self.buttons = {}

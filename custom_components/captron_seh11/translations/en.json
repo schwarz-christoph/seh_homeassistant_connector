@@ -1,0 +1,28 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Connect a CAPTRON SEH11",
+        "description": "Use the hub's existing MQTT connection. Enter the product and device ID as they appear in its CAPTRON MQTT topic.",
+        "data": {
+          "device_id": "Hub device ID",
+          "product": "MQTT product segment",
+          "buttons": "Existing SMC buttons (optional)"
+        },
+        "data_description": {
+          "buttons": "One per line. Enter the hexadecimal address and optionally a name, for example 1000 Hallway. Leave empty to pair new buttons later."
+        }
+      }
+    },
+    "error": {
+      "invalid_address": "Enter a unique four-character hexadecimal address per line.",
+      "invalid_topic": "Use only letters, digits, hyphens and underscores.",
+      "polling_limit": "The hub can poll up to six addresses over MQTT."
+    },
+    "abort": {
+      "already_configured": "This CAPTRON hub is already configured.",
+      "discovery_required": "Enable discovery in the Home Assistant MQTT settings and try again.",
+      "mqtt_required": "Set up MQTT in Home Assistant first and connect the CAPTRON hub to the same broker."
+    }
+  }
+}

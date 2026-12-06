@@ -12,7 +12,7 @@ from time import monotonic
 
 from paho.mqtt import client as mqtt
 
-from connector import Connector
+from custom_components.captron_seh11.connector import Connector
 
 LOG = logging.getLogger(__name__)
 
@@ -45,12 +45,7 @@ def run(args):
             LOG.warning("MQTT-Verbindung abgelehnt: %s", reason)
             return
         result, _ = client.subscribe(
-            [
-                (f"{bridge.captron}/Pub/MAM", 0),
-                (f"{bridge.captron}/Pub/Data/Smc", 0),
-                (f"{bridge.topic}/set/#", 0),
-                (f"{bridge.ha}/status", 0),
-            ]
+            [(topic, 0) for topic in (*bridge.input_topics, f"{bridge.ha}/status")]
         )
         if result != mqtt.MQTT_ERR_SUCCESS:
             incoming.put(("error", f"MQTT-Abonnements konnten nicht angefragt werden: {result}"))

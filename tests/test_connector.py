@@ -5,7 +5,11 @@ from tempfile import TemporaryDirectory
 from time import monotonic
 from unittest.mock import Mock
 
-from connector import HUB_TIMEOUT, Connector, display_fields
+from custom_components.captron_seh11.connector import (
+    HUB_TIMEOUT,
+    Connector,
+    display_fields,
+)
 
 
 class ConnectorTests(unittest.TestCase):

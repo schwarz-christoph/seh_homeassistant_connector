@@ -1,0 +1,12 @@
+{
+  "domain": "captron_seh11",
+  "name": "CAPTRON SEH11",
+  "codeowners": ["@schwarz-christoph"],
+  "config_flow": true,
+  "dependencies": ["mqtt"],
+  "documentation": "https://github.com/schwarz-christoph/seh_homeassistant_connector",
+  "integration_type": "hub",
+  "iot_class": "local_push",
+  "issue_tracker": "https://github.com/schwarz-christoph/seh_homeassistant_connector/issues",
+  "version": "0.1.0"
+}
