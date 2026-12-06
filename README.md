@@ -7,7 +7,7 @@ Der Connector verbindet einen CAPTRON SEH11 mit Home Assistant über MQTT. Der H
 1. In Home Assistant **Einstellungen → Marketplace → Über Link hinzufügen** öffnen. `schwarz-christoph/seh_homeassistant_connector` eingeben und **CAPTRON SEH11** installieren. Falls Home Assistant nach dem Inhaltstyp fragt, **Integration** auswählen.
 2. Unter **Einstellungen → Geräte & Dienste** die Integration **MQTT** mit dem Broker verbinden, auf dem der SEH11 angemeldet ist. MQTT Discovery muss aktiviert sein.
 3. Unter **Integration hinzufügen** nach **CAPTRON SEH11** suchen. Device-ID und Produktsegment des Hubs genau wie im MQTT-Topic eingeben. Bereits adressierte SMC-Taster mit Adresse und optionalem Namen eintragen, einen pro Zeile, etwa `1000 Flur`.
-4. Unter **Einstellungen → Geräte & Dienste → MQTT → Geräte** erscheinen der Hub und die registrierten Taster. Von dort aus lassen sich neue Taster anlernen. Wenn Home Assistant nach der Installation einen Neustart anbietet, diesen zuerst ausführen.
+4. Die Seite **CAPTRON SEH11** listet die eingerichteten Hubs. Unter **Einstellungen → Geräte & Dienste → MQTT → Geräte** erscheinen der Hub mit Verbindung, Firmware und Anlernmodus sowie die registrierten Taster. Wenn Home Assistant nach der Installation einen Neustart anbietet, diesen zuerst ausführen.
 
 Die Integration nutzt Home Assistants MQTT-Verbindung. Für denselben Hub jeweils eine Instanz des Connectors betreiben.
 

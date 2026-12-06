@@ -356,6 +356,8 @@ class Connector:
     def mam(self, message):
         firmware = message.get("SoftwareVersion")
         if not isinstance(firmware, str) or not firmware.strip():
+            firmware = message.get("Version")
+        if not isinstance(firmware, str) or not firmware.strip():
             return
         was_offline = self.last_seen is None
         self.last_seen = monotonic()

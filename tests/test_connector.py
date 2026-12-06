@@ -3,6 +3,7 @@ import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from time import monotonic
+from types import SimpleNamespace
 from unittest.mock import Mock
 
 from custom_components.captron_seh11.connector import (
@@ -67,3 +68,27 @@ class ConnectorTests(unittest.TestCase):
         ]
         self.assertIn(("HUB", "1009"), [(cmd["Address"], cmd["Payload"]) for cmd in commands])
         self.assertIn("ENABLED//COLGREEN/SOLID_RING/@@@@", [cmd["Payload"] for cmd in commands])
+
+    def test_seh11_mam_version_marks_hub_online(self):
+        self.bridge.ready()
+        self.client.reset_mock()
+        self.bridge.receive(
+            SimpleNamespace(
+                topic=f"{self.bridge.captron}/Pub/MAM",
+                retain=False,
+                payload=json.dumps(
+                    {
+                        "Content": "/Pub/MAM",
+                        "Model": "SEH11",
+                        "Version": "V0.3.11-1-calf_seh11",
+                    }
+                ).encode(),
+            )
+        )
+        self.assertEqual(self.bridge.firmware, "V0.3.11-1-calf_seh11")
+        self.client.publish.assert_any_call(
+            f"{self.bridge.topic}/hub",
+            "online",
+            qos=1,
+            retain=True,
+        )
