@@ -1,0 +1,5 @@
+*
+!Dockerfile
+!requirements.txt
+!connector.py
+!main.py

@@ -1,0 +1,489 @@
+"""Translate between the CAPTRON smartLED SDK and Home Assistant MQTT."""
+
+import json
+import logging
+import os
+import re
+from dataclasses import asdict, dataclass, replace
+from pathlib import Path
+from tempfile import NamedTemporaryFile
+from time import monotonic
+
+LOG = logging.getLogger(__name__)
+MAX_POLLING = 6
+PROBE_INTERVAL = 15
+HUB_TIMEOUT = 45
+LEARN_TIMEOUT = 90
+
+COLORS = {
+    "Aus": "COLOFF",
+    "Rot": "COLRED",
+    "Grün": "COLGREEN",
+    "Blau": "COLBLUE",
+    "Gelb": "COLYELLOW",
+    "Magenta": "COLMAGENTA",
+    "Cyan": "COLCYAN",
+    "Weiß": "COLWHITE",
+}
+EFFECTS = {"Dauerlicht": "SOLID_RING", "Blinken": "FLASH_RING"}
+DISPLAY_CHARS = frozenset("0123456789ABCEFGHIJLOPSTUY_bcdhilnoru")
+
+
+def valid_address(address):
+    return (
+        isinstance(address, str)
+        and bool(re.fullmatch(r"[0-9A-F]{4}", address))
+        and address not in {"0000", "FFFE", "FFFF"}
+    )
+
+
+def display_fields(value):
+    """Return the quantity and the encoded 7-segment text, respectively."""
+    if len(value) > 4:
+        raise ValueError("Das Display unterstützt maximal vier Zeichen.")
+    if re.fullmatch(r"[1-9][0-9]{0,3}", value):
+        return value, ""
+    text = ""
+    for char in value:
+        if char in " @":
+            text += "@"
+        elif char in "-=":
+            text += "="
+        elif char in DISPLAY_CHARS:
+            text += char
+        elif len(char.swapcase()) == 1 and char.isascii() and char.swapcase() in DISPLAY_CHARS:
+            text += char.swapcase()
+        else:
+            raise ValueError(f"Das Display kann {char!r} nicht darstellen.")
+    return "", text.ljust(4, "@")
+
+
+@dataclass(frozen=True)
+class Button:
+    name: str
+    color: str = "Aus"
+    effect: str = "Dauerlicht"
+    display: str = ""
+    locked: bool = False
+
+    def payload(self):
+        quantity, text = display_fields(self.display)
+        return "/".join(
+            (
+                "DISABLED" if self.locked else "ENABLED",
+                quantity,
+                COLORS[self.color],
+                EFFECTS[self.effect],
+                text,
+            )
+        )
+
+
+class Connector:
+    def __init__(self, client, config, state_path, discovery_prefix="homeassistant"):
+        product, device_id = config.get("product", "SEH11"), config["device_id"]
+        for token in (product, device_id):
+            if not isinstance(token, str) or not re.fullmatch(r"[A-Za-z0-9_-]+", token):
+                raise ValueError("product und device_id müssen gültige MQTT-Topicsegmente sein.")
+        self.client = client
+        self.product = product
+        self.hub_id = f"captron_{product}_{device_id}"
+        self.name = config.get("name", f"CAPTRON {product} {device_id}")
+        self.captron = f"captron.com/{product}/nd/{device_id}"
+        self.topic = f"captron_ha/{product}/{device_id}"
+        self.ha = discovery_prefix
+        self.state_path = state_path
+        self.buttons = {}
+        self.pending = None
+        self.phase = None
+        self.deadline = 0
+        self.connected = False
+        self.last_seen = None
+        self.next_probe = 0
+        self.firmware = None
+
+        if state_path.exists():
+            data = json.loads(state_path.read_text(encoding="utf-8"))
+            if data["hub_id"] != self.hub_id:
+                raise ValueError("Die gespeicherten Taster gehören zu einem anderen Hub.")
+            self.buttons = {
+                address: Button(**button) for address, button in data["buttons"].items()
+            }
+            self.pending = data["pending"]
+        for address, name in config.get("buttons", {}).items():
+            address = address.upper()
+            self.buttons[address] = replace(self.buttons.get(address, Button(name)), name=name)
+        if self.pending is not None and (
+            not valid_address(self.pending) or self.pending in self.buttons
+        ):
+            raise ValueError("Die reservierte Anlernadresse ist ungültig oder bereits vergeben.")
+        if len(self.buttons) + (self.pending is not None) > MAX_POLLING:
+            raise ValueError(f"MQTT-Polling unterstützt bis zu {MAX_POLLING} Adressen.")
+        for address, button in self.buttons.items():
+            if (
+                not valid_address(address)
+                or not isinstance(button.name, str)
+                or not button.name.strip()
+            ):
+                raise ValueError(f"Ungültiger Tastereintrag für {address!r}.")
+            button.payload()
+        self.save(self.buttons, self.pending)
+
+    def save(self, buttons, pending):
+        data = {
+            "hub_id": self.hub_id,
+            "pending": pending,
+            "buttons": {address: asdict(button) for address, button in buttons.items()},
+        }
+        self.state_path.parent.mkdir(parents=True, exist_ok=True)
+        with NamedTemporaryFile(
+            mode="w",
+            encoding="utf-8",
+            dir=self.state_path.parent,
+            delete=False,
+        ) as file:
+            temporary_path = Path(file.name)
+            try:
+                json.dump(data, file, ensure_ascii=False, indent=2)
+                file.write("\n")
+                file.flush()
+                os.fsync(file.fileno())
+                file.close()
+                temporary_path.replace(self.state_path)
+            finally:
+                temporary_path.unlink(missing_ok=True)
+        self.buttons, self.pending = buttons, pending
+
+    def state(self, path, value):
+        self.client.publish(f"{self.topic}/{path}", value, qos=1, retain=True)
+
+    def command(self, address, command_type, offset, payload):
+        message = {
+            "Content": "/Set/Data/Smc",
+            "Address": address,
+            "CommandType": command_type,
+            "Offset": offset,
+            "Payload": payload,
+        }
+        self.client.publish(f"{self.captron}/Set/Data/Smc", json.dumps(message))
+
+    def pre(self, address):
+        self.command(address, "SET_STATUS", "SPECIAL_COMMANDS", "PRE_PRESSED_STATE")
+
+    def apply_button(self, address, button):
+        payload = button.payload()
+        self.command(address, "SET_PARAMETER", "PRE_BUTTON_MODE", payload)
+        self.command(address, "SET_PARAMETER", "POST_BUTTON_MODE", payload)
+        self.pre(address)
+
+    def polling(self):
+        addresses = sorted(self.buttons)
+        if self.phase == "verify":
+            addresses.append(self.pending)
+        # With an empty registry, leave any polling configured by another client alone.
+        if addresses or self.pending is not None:
+            self.command("HUB", "SET_PARAMETER", "", "/".join(addresses) or "0000")
+
+    def apply_all(self):
+        for address, button in self.buttons.items():
+            self.apply_button(address, button)
+        self.polling()
+
+    def entity(self, kind, key, name, address=None, needs_hub=True, **options):
+        device_id = self.hub_id if address is None else f"{self.hub_id}_{address}"
+        device = {
+            "identifiers": [device_id],
+            "manufacturer": "CAPTRON",
+            "model": self.product,
+            "name": self.name,
+        }
+        if address is None and self.firmware:
+            device["sw_version"] = self.firmware
+        if address is not None:
+            device.update(model="SMC", name=self.buttons[address].name, via_device=self.hub_id)
+        availability = [{"topic": f"{self.topic}/bridge"}]
+        if needs_hub:
+            availability.append({"topic": f"{self.topic}/hub"})
+        config = {
+            "name": name,
+            "unique_id": f"{device_id}_{key}",
+            "device": device,
+            "availability": availability,
+            "availability_mode": "all",
+            **options,
+        }
+        self.client.publish(
+            f"{self.ha}/{kind}/{device_id}/{key}/config",
+            json.dumps(config),
+            qos=1,
+            retain=True,
+        )
+
+    def discover_hub(self):
+        self.entity(
+            "binary_sensor",
+            "connection",
+            "Verbindung",
+            needs_hub=False,
+            entity_category="diagnostic",
+            device_class="connectivity",
+            state_topic=f"{self.topic}/hub",
+            payload_on="online",
+            payload_off="offline",
+        )
+        self.entity(
+            "sensor",
+            "firmware",
+            "Firmware",
+            entity_category="diagnostic",
+            state_topic=f"{self.topic}/firmware",
+        )
+        self.entity(
+            "sensor",
+            "learning",
+            "Anlernstatus",
+            needs_hub=False,
+            entity_category="diagnostic",
+            state_topic=f"{self.topic}/learning",
+        )
+        for key, name in (
+            ("learn", "Anlernen starten"),
+            ("verify", "Testdruck vorbereiten"),
+        ):
+            self.entity(
+                "button",
+                key,
+                name,
+                entity_category="config",
+                command_topic=f"{self.topic}/set/{key}",
+            )
+
+    def discover_button(self, address):
+        path = f"{self.topic}/{address}"
+        state_topic = f"{path}/state"
+        self.entity(
+            "event",
+            "press",
+            "Berührung",
+            address,
+            state_topic=f"{path}/press",
+            event_types=["press"],
+            device_class="button",
+        )
+        for field, name, options in (
+            ("color", "Ringfarbe", COLORS),
+            ("effect", "Ringeffekt", EFFECTS),
+        ):
+            self.entity(
+                "select",
+                field,
+                name,
+                address,
+                options=list(options),
+                command_topic=f"{self.topic}/set/{address}/{field}",
+                state_topic=state_topic,
+                value_template="{{ value_json." + field + " }}",
+            )
+        self.entity(
+            "text",
+            "display",
+            "Display",
+            address,
+            min=0,
+            max=4,
+            state_topic=state_topic,
+            command_topic=f"{self.topic}/set/{address}/display",
+            value_template="{{ value_json.display }}",
+        )
+        self.entity(
+            "switch",
+            "locked",
+            "Berührungssperre",
+            address,
+            state_topic=state_topic,
+            command_topic=f"{self.topic}/set/{address}/locked",
+            value_template="{{ 'ON' if value_json.locked else 'OFF' }}",
+        )
+        self.entity(
+            "button",
+            "identify",
+            "Adresse anzeigen",
+            address,
+            entity_category="diagnostic",
+            command_topic=f"{self.topic}/set/{address}/identify",
+        )
+        self.button_state(address)
+
+    def button_state(self, address):
+        self.state(f"{address}/state", json.dumps(asdict(self.buttons[address])))
+
+    def discover(self):
+        self.discover_hub()
+        for address in self.buttons:
+            self.discover_button(address)
+
+    def ready(self):
+        self.connected = True
+        self.phase = None
+        self.last_seen = None
+        self.next_probe = 0
+        self.state("hub", "offline")
+        self.state("bridge", "online")
+        self.discover()
+        self.learning_status()
+
+    def tick(self, now):
+        if not self.connected:
+            return
+        if self.last_seen is not None and now - self.last_seen >= HUB_TIMEOUT:
+            self.last_seen = None
+            self.phase = None
+            self.state("hub", "offline")
+            self.learning_status()
+        if self.phase is not None and now >= self.deadline:
+            self.phase = None
+            self.apply_all()
+            self.learning_status()
+        if now >= self.next_probe:
+            self.client.publish(f"{self.captron}/Get/MAM")
+            self.next_probe = now + PROBE_INTERVAL
+
+    def mam(self, message):
+        firmware = message.get("SoftwareVersion")
+        if not isinstance(firmware, str) or not firmware.strip():
+            return
+        was_offline = self.last_seen is None
+        self.last_seen = monotonic()
+        if firmware != self.firmware:
+            self.firmware = firmware
+            self.discover_hub()
+        self.state("firmware", firmware)
+        if was_offline:
+            LOG.info("Hub %s antwortet mit Firmware %s", self.captron, firmware)
+            self.apply_all()
+            self.state("hub", "online")
+
+    def learning_status(self):
+        status = "Bereit"
+        if self.pending is not None:
+            status = f"{self.pending} reserviert. Testdruck vorbereiten oder Anlernen wiederholen."
+        if self.phase == "assign":
+            status = f"Neuen Taster für {self.pending} berühren. Danach Testdruck vorbereiten."
+        if self.phase == "verify":
+            status = f"Taster {self.pending} erneut berühren."
+        self.state("learning", status)
+
+    def learn(self):
+        if self.phase is not None:
+            return
+        if self.pending is None:
+            if len(self.buttons) >= MAX_POLLING:
+                self.state("learning", f"Polling-Limit erreicht ({MAX_POLLING} Taster).")
+                return
+            addresses = [int(address, 16) for address in self.buttons]
+            next_address = max([0x0FFF, *addresses]) + 1
+            if next_address >= 0xFFFE:
+                self.state("learning", "Keine weitere fortlaufende SMC-Adresse verfügbar.")
+                return
+            self.save(self.buttons, f"{next_address:04X}")
+
+        self.phase = "assign"
+        self.deadline = monotonic() + LEARN_TIMEOUT
+        self.polling()
+        self.command(
+            "ALL_SENSORS",
+            "SET_PARAMETER",
+            "PRE_BUTTON_MODE",
+            "ENABLED//COLCYAN/CIRCLE_ANIMATED_CLOCK/@@@@",
+        )
+        self.pre("ALL_SENSORS")
+        self.command("ALL_SENSORS", "SET_STATUS", "ADDRESS_TO_BE_ASSIGNED", self.pending)
+        self.learning_status()
+
+    def verify(self):
+        if self.pending is None:
+            return
+        self.phase = "verify"
+        self.deadline = monotonic() + LEARN_TIMEOUT
+        self.apply_button(self.pending, Button(f"SMC {self.pending}", color="Cyan"))
+        self.polling()
+        self.learning_status()
+
+    def press(self, message):
+        address = message.get("Address")
+        if (
+            not isinstance(address, str)
+            or message.get("CommandType") != "SET_STATUS"
+            or message.get("Payload") != "POST_PRESSED_STATE"
+        ):
+            return
+        address = address.upper()
+        if self.phase == "verify" and address == self.pending:
+            self.save({**self.buttons, address: Button(f"SMC {address}")}, None)
+            self.phase = None
+            self.apply_all()
+            self.discover_button(address)
+            self.state("learning", f"SMC {address} hinzugefügt.")
+        elif self.pending is None and address in self.buttons and not self.buttons[address].locked:
+            self.pre(address)
+            self.client.publish(f"{self.topic}/{address}/press", '{"event_type":"press"}')
+        elif self.pending is None and valid_address(address) and address not in self.buttons:
+            LOG.info(
+                "Tastendruck von SMC %s empfangen. Adresse in der Konfiguration hinterlegen.",
+                address,
+            )
+
+    def control(self, path, value):
+        if self.last_seen is None:
+            return
+        if path == "learn" and value == "PRESS":
+            self.learn()
+            return
+        if path == "verify" and value == "PRESS":
+            self.verify()
+            return
+        address, _, field = path.partition("/")
+        if address not in self.buttons or self.pending is not None:
+            return
+        if field == "identify" and value == "PRESS":
+            self.command(address, "SET_STATUS", "SPECIAL_COMMANDS", "SHOW_CURRENT_ADDRESS")
+            return
+
+        changes = {}
+        if field == "color" and value in COLORS:
+            changes["color"] = value
+        elif field == "effect" and value in EFFECTS:
+            changes["effect"] = value
+        elif field == "display":
+            display_fields(value)
+            changes["display"] = value
+        elif field == "locked" and value in {"ON", "OFF"}:
+            changes["locked"] = value == "ON"
+        else:
+            return
+        button = replace(self.buttons[address], **changes)
+        self.save({**self.buttons, address: button}, None)
+        self.apply_button(address, button)
+        self.button_state(address)
+
+    def receive(self, message):
+        topic = message.topic
+        if topic == f"{self.ha}/status" and message.payload == b"online":
+            self.discover()
+            return
+        if message.retain:
+            return
+        try:
+            if topic == f"{self.captron}/Pub/MAM":
+                data = json.loads(message.payload)
+                if isinstance(data, dict):
+                    self.mam(data)
+            elif topic == f"{self.captron}/Pub/Data/Smc" and self.last_seen is not None:
+                data = json.loads(message.payload)
+                if isinstance(data, dict):
+                    self.press(data)
+            elif topic.startswith(f"{self.topic}/set/"):
+                path = topic.removeprefix(f"{self.topic}/set/")
+                self.control(path, message.payload.decode())
+        except (ValueError, OSError) as exc:
+            LOG.warning("MQTT-Nachricht auf %s konnte nicht verarbeitet werden: %s", topic, exc)
