@@ -197,6 +197,39 @@ class ConnectorTests(unittest.TestCase):
             "ENABLED/123/COLBLUE/SOLID_RING/", [cmd["Payload"] for cmd in self.commands()]
         )
 
+    def test_manual_and_automatic_reset_clear_display_and_ring(self):
+        press = {"Address": "1009", "CommandType": "SET_STATUS", "Payload": "POST_PRESSED_STATE"}
+        for automatic in (False, True):
+            with self.subTest(automatic=automatic):
+                self.bridge.control("1009/reset_after_press", "ON" if automatic else "OFF")
+                self.bridge.control("1009/display", "123")
+                self.bridge.control("1009/color", "Blau")
+                self.bridge.control("1009/show_time", "ON")
+                self.client.reset_mock()
+
+                self.bridge.press(press)
+                if not automatic:
+                    self.assertFalse(self.commands())
+                    self.bridge.control("1009/reset", "PRESS")
+
+                self.assertEqual(
+                    [(cmd["Offset"], cmd["Payload"]) for cmd in self.commands()],
+                    [
+                        ("PRE_BUTTON_MODE", "ENABLED//COLOFF/SOLID_RING/@@@@"),
+                        ("POST_BUTTON_MODE", "ENABLED//COLOFF/SOLID_RING/@@@@"),
+                        ("SPECIAL_COMMANDS", "PRE_PRESSED_STATE"),
+                    ],
+                )
+                button = self.bridge.buttons["1009"]
+                self.assertEqual(
+                    (button.display, button.color, button.show_time), ("", "Aus", False)
+                )
+                self.assertNotIn("1009", self.bridge.awaiting_reset)
+
+        restarted = Connector(self.client, self.config, self.state_path)
+        button = restarted.buttons["1009"]
+        self.assertEqual((button.display, button.color, button.show_time), ("", "Aus", False))
+
     def test_inactive_button_stays_dark_and_suppresses_press_events(self):
         self.bridge.control("1009/display", "123")
         self.bridge.control("1009/color", "Blau")

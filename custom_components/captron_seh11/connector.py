@@ -216,7 +216,7 @@ class Connector:
             self.button_state(reset_address)
         return True
 
-    def apply_button(self, address, button, clock_display=None):
+    def apply_button(self, address, button, clock_display=None, *, rearm=False):
         if button.enabled and button.show_time and clock_display is None:
             clock_display = self.clock().strftime("%H%M")
         if button.configured:
@@ -224,13 +224,34 @@ class Connector:
             for offset in ("PRE_BUTTON_MODE", "POST_BUTTON_MODE"):
                 if not self.command(address, "SET_PARAMETER", offset, payload):
                     return False
-        if (not button.enabled or address not in self.awaiting_reset) and not self.pre(address):
+        if (rearm or not button.enabled or address not in self.awaiting_reset) and not self.pre(
+            address
+        ):
             return False
         if clock_display is None:
             self.applied_clock.pop(address, None)
         else:
             self.applied_clock[address] = clock_display
         return True
+
+    def reset_button(self, address, *, resend=False):
+        current = self.buttons[address]
+        cleared = replace(current, color="Aus", display="", show_time=False, configured=True)
+        if cleared == current and not resend:
+            return self.pre(address)
+
+        try:
+            if self.apply_button(address, cleared, rearm=True):
+                if cleared != current:
+                    self.save({**self.buttons, address: cleared}, None)
+                self.button_state(address)
+                return True
+        except OSError:
+            self.apply_button(address, current)
+            raise
+
+        self.apply_button(address, current)
+        return False
 
     def refresh_clocks(self):
         clock_display = self.clock().strftime("%H%M")
@@ -607,7 +628,12 @@ class Connector:
             and address not in self.awaiting_reset
         ):
             if button.reset_after_press:
-                self.pre(address)
+                try:
+                    self.reset_button(address)
+                except OSError as exc:
+                    LOG.warning(
+                        "SMC %s: Anzeige konnte nicht zurückgesetzt werden: %s", address, exc
+                    )
             else:
                 self.awaiting_reset.add(address)
                 self.button_state(address)
@@ -636,7 +662,7 @@ class Connector:
                 self.command(address, "SET_STATUS", "SPECIAL_COMMANDS", "SHOW_CURRENT_ADDRESS")
             return
         if field == "reset" and value == "PRESS":
-            if not self.pre(address):
+            if not self.reset_button(address, resend=True):
                 raise OSError("Der SEH11 hat das Zurücksetzen nicht bestätigt.")
             return
         if field == "reset_after_press" and value in {"ON", "OFF"}:
