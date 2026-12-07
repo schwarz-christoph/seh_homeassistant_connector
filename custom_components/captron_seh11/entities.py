@@ -13,8 +13,10 @@ from homeassistant.components.select import SelectEntity
 from homeassistant.components.sensor import SensorEntity
 from homeassistant.components.switch import SwitchEntity
 from homeassistant.components.text import TextEntity
-from homeassistant.exceptions import HomeAssistantError
+from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.helpers.entity import Entity, EntityCategory
+
+from .connector import MAX_DISPLAY_LENGTH
 
 
 class CaptronEntity(Entity):
@@ -103,14 +105,17 @@ class CaptronSelect(CaptronEntity, SelectEntity):
 
 class CaptronText(CaptronEntity, TextEntity):
     _attr_native_min = 0
-    _attr_native_max = 4
+    _attr_native_max = MAX_DISPLAY_LENGTH
 
     @property
     def native_value(self):
         return self.value
 
     async def async_set_value(self, value):
-        await self.send(value)
+        try:
+            await self.send(value)
+        except ValueError as exc:
+            raise ServiceValidationError(str(exc)) from exc
 
 
 class CaptronSwitch(CaptronEntity, SwitchEntity):

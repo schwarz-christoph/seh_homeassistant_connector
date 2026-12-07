@@ -9,6 +9,7 @@ from unittest.mock import Mock, patch
 
 from custom_components.captron_seh11.connector import (
     HUB_TIMEOUT,
+    MAX_DISPLAY_LENGTH,
     Connector,
     display_fields,
 )
@@ -39,6 +40,54 @@ class ConnectorTests(unittest.TestCase):
         self.assertEqual(display_fields(""), ("", "@@@@"))
         with self.assertRaises(ValueError):
             display_fields("a/NEW")
+
+    def test_long_display_scrolls_in_fixed_width_and_wraps(self):
+        now = monotonic()
+        with patch(
+            "custom_components.captron_seh11.connector.monotonic", return_value=now
+        ) as clock:
+            self.bridge.control("1009/display", "01234")
+            self.assertEqual(self.commands()[0]["Payload"], "ENABLED//COLOFF/SOLID_RING/0123")
+            self.client.reset_mock()
+            self.bridge.tick(now + 0.25)
+            self.assertFalse(self.commands())
+
+            frames = ("1234", "234@", "34@@", "4@@@", "@@@0", "@@01", "@012", "0123")
+            for step, frame in enumerate(frames, start=1):
+                self.client.reset_mock()
+                clock.return_value = now + step
+                self.bridge.tick(now + step)
+                self.assertEqual(
+                    self.commands()[0]["Payload"], f"ENABLED//COLOFF/SOLID_RING/{frame}"
+                )
+
+        restarted = Connector(self.client, self.config, self.state_path)
+        self.assertEqual(restarted.buttons["1009"].display, "01234")
+
+    def test_scrolling_respects_clock_power_and_reset(self):
+        self.bridge.control("1009/display", "HALLO TEST")
+        for field in ("show_time", "enabled"):
+            paused = "ON" if field == "show_time" else "OFF"
+            self.bridge.control(f"1009/{field}", paused)
+            self.client.reset_mock()
+            self.bridge.refresh_scroll()
+            self.assertFalse(self.commands())
+
+            resumed = "OFF" if field == "show_time" else "ON"
+            self.bridge.control(f"1009/{field}", resumed)
+            self.assertEqual(self.commands()[0]["Payload"], "ENABLED//COLOFF/SOLID_RING/HALL")
+
+        self.bridge.control("1009/reset", "PRESS")
+        self.client.reset_mock()
+        self.bridge.refresh_scroll()
+        self.assertFalse(self.commands())
+        self.assertEqual(self.bridge.buttons["1009"].display, "")
+
+    def test_invalid_long_text_does_not_change_display(self):
+        for value in ("HALLO/TEST", "1" * (MAX_DISPLAY_LENGTH + 1)):
+            with self.subTest(value=value), self.assertRaises(ValueError):
+                self.bridge.control("1009/display", value)
+        self.client.publish.assert_not_called()
 
     def test_pending_address_survives_timeout_and_restart(self):
         self.bridge.learn()

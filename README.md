@@ -74,7 +74,7 @@ Die Marketplace-Integration speichert Tasterzuordnungen und Einstellungen im Kon
 
 - Der Hub meldet eine reguläre Berührung mit `POST_PRESSED_STATE`. Das automatische und manuelle Zurücksetzen verwenden `PRE_PRESSED_STATE`.
 - Mit Modbus-Polling kann der Hub alle erkannten Adressen abfragen, soweit das Modell sie unterstützt. Bei reinem MQTT-Polling stehen Tastendruck-Ereignisse für die ersten sechs Adressen in aufsteigender Reihenfolge zur Verfügung.
-- Die Ringfarbe ist eine Auswahl aus sieben Farben und **Aus**. Ring und Display zeigen in HA die vom Connector gespeicherten Sollwerte, da das SDK für diese Befehle keinen bestätigten Istwert beschreibt. Ein leeres Displayfeld löscht die Anzeige. Eine Zahl zwischen 1 und 9999 wird zentriert, sonst sind bis zu vier 7-Segment-Zeichen möglich.
+- Die Ringfarbe ist eine Auswahl aus sieben Farben und **Aus**. Ring und Display zeigen in HA die vom Connector gespeicherten Sollwerte, da das SDK für diese Befehle keinen bestätigten Istwert beschreibt. Ein leeres Displayfeld löscht die Anzeige. Eine Zahl zwischen 1 und 9999 wird zentriert. Texte mit fünf bis 64 darstellbaren 7-Segment-Zeichen laufen automatisch in Vier-Zeichen-Ausschnitten durch. Die Uhrzeit oder **Taster aktiv** auf **Aus** pausiert den Text. Ein Reset löscht ihn.
 - Der Hub wird über `Get/MAM` geprüft. Nach einer erkannten Wiederverbindung sendet der Connector die gespeicherten Einstellungen und das Polling erneut. Der erste Betrieb setzt daher eine Firmware voraus, die auf `Get/MAM` mit Geräteinformationen antwortet.
 - Erste Version für SMC-Taster. Externe LED-Streifen und Langdruck benötigen eigene Hardware-Validierung.
 

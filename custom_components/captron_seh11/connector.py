@@ -20,6 +20,10 @@ PROBE_INTERVAL = 15
 DISCOVERY_INTERVAL = 60
 HUB_TIMEOUT = 45
 LEARN_TIMEOUT = 90
+DISPLAY_WIDTH = 4
+MAX_DISPLAY_LENGTH = 64
+SCROLL_INTERVAL = 0.5
+SCROLL_GAP = DISPLAY_WIDTH - 1
 
 COLORS = {
     "Aus": "COLOFF",
@@ -45,10 +49,16 @@ def valid_address(address):
 
 def display_fields(value):
     """Return the quantity and the encoded 7-segment text, respectively."""
-    if len(value) > 4:
+    if len(value) > DISPLAY_WIDTH:
         raise ValueError("Das Display unterstützt maximal vier Zeichen.")
     if re.fullmatch(r"[1-9][0-9]{0,3}", value):
         return value, ""
+    return "", encode_display(value).ljust(DISPLAY_WIDTH, "@")
+
+
+def encode_display(value):
+    if len(value) > MAX_DISPLAY_LENGTH:
+        raise ValueError(f"Der Displaytext darf maximal {MAX_DISPLAY_LENGTH} Zeichen lang sein.")
     text = ""
     for char in value:
         if char in " @":
@@ -61,7 +71,7 @@ def display_fields(value):
             text += char.swapcase()
         else:
             raise ValueError(f"Das Display kann {char!r} nicht darstellen.")
-    return "", text.ljust(4, "@")
+    return text
 
 
 @dataclass(frozen=True)
@@ -77,10 +87,20 @@ class Button:
     show_time: bool = False
     enabled: bool = True
 
-    def payload(self, clock_display=None):
+    @property
+    def scrolling(self):
+        return self.enabled and not self.show_time and len(self.display) > DISPLAY_WIDTH
+
+    def payload(self, clock_display=None, scroll_offset=0):
         if not self.enabled:
             return "DISABLED//COLOFF/SOLID_RING/@@@@"
-        quantity, text = display_fields(self.display if clock_display is None else clock_display)
+        display = self.display if clock_display is None else clock_display
+        if len(display) > DISPLAY_WIDTH:
+            encoded = encode_display(display)
+            wraparound = encoded + "@" * SCROLL_GAP + encoded[:SCROLL_GAP]
+            quantity, text = "", wraparound[scroll_offset : scroll_offset + DISPLAY_WIDTH]
+        else:
+            quantity, text = display_fields(display)
         return "/".join(
             (
                 "DISABLED" if self.locked else "ENABLED",
@@ -120,6 +140,9 @@ class Connector:
         self.buttons = {}
         self.awaiting_reset = set()
         self.applied_clock = {}
+        self.scroll_offsets = {}
+        self.last_scroll_address = None
+        self.next_scroll = 0
         self.pending = None
         self.phase = None
         self.deadline = 0
@@ -216,11 +239,11 @@ class Connector:
             self.button_state(reset_address)
         return True
 
-    def apply_button(self, address, button, clock_display=None, *, rearm=False):
+    def apply_button(self, address, button, clock_display=None, *, rearm=False, scroll_offset=0):
         if button.enabled and button.show_time and clock_display is None:
             clock_display = self.clock().strftime("%H%M")
         if button.configured:
-            payload = button.payload(clock_display)
+            payload = button.payload(clock_display, scroll_offset)
             for offset in ("PRE_BUTTON_MODE", "POST_BUTTON_MODE"):
                 if not self.command(address, "SET_PARAMETER", offset, payload):
                     return False
@@ -232,6 +255,11 @@ class Connector:
             self.applied_clock.pop(address, None)
         else:
             self.applied_clock[address] = clock_display
+        if button.scrolling:
+            self.scroll_offsets[address] = scroll_offset
+            self.next_scroll = monotonic() + SCROLL_INTERVAL
+        else:
+            self.scroll_offsets.pop(address, None)
         return True
 
     def reset_button(self, address, *, resend=False):
@@ -262,6 +290,19 @@ class Connector:
                 and self.applied_clock.get(address) != clock_display
             ):
                 self.apply_button(address, button, clock_display)
+
+    def refresh_scroll(self):
+        addresses = [address for address, button in self.buttons.items() if button.scrolling]
+        if not addresses:
+            return
+        index = 0
+        if self.last_scroll_address in addresses:
+            index = (addresses.index(self.last_scroll_address) + 1) % len(addresses)
+        address = self.last_scroll_address = addresses[index]
+        button = self.buttons[address]
+        offset = (self.scroll_offsets.get(address, -1) + 1) % (len(button.display) + SCROLL_GAP)
+        if not self.apply_button(address, button, scroll_offset=offset):
+            self.next_scroll = monotonic() + SCROLL_INTERVAL
 
     def polling(self):
         limit = STATUS_SLOTS if self.modbus_host else MAX_POLLING
@@ -394,7 +435,7 @@ class Connector:
             "Display",
             address,
             min=0,
-            max=4,
+            max=MAX_DISPLAY_LENGTH,
             state_topic=state_topic,
             command_topic=f"{self.topic}/set/{address}/display",
             value_template="{{ value_json.display }}",
@@ -496,6 +537,8 @@ class Connector:
         if self.last_seen is not None and self.pending is None and now >= self.next_clock_refresh:
             self.next_clock_refresh = now + 5
             self.refresh_clocks()
+        if self.last_seen is not None and self.pending is None and now >= self.next_scroll:
+            self.refresh_scroll()
         if (
             self.modbus_host
             and self.last_seen is not None
@@ -688,7 +731,7 @@ class Connector:
         elif field == "effect" and value in EFFECTS:
             changes["effect"] = value
         elif field == "display":
-            display_fields(value)
+            encode_display(value)
             changes["display"] = value
         elif field in {"enabled", "locked", "show_time"} and value in {"ON", "OFF"}:
             changes[field] = value == "ON"
