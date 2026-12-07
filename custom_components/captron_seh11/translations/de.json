@@ -30,7 +30,6 @@
     },
     "abort": {
       "already_configured": "Dieser CAPTRON-Hub ist bereits eingerichtet.",
-      "discovery_required": "Discovery in den MQTT-Einstellungen von Home Assistant aktivieren und erneut versuchen.",
       "mqtt_required": "Zuerst MQTT in Home Assistant einrichten und den CAPTRON-Hub mit demselben Broker verbinden.",
       "reconfigure_successful": "Tastererkennung wurde aktualisiert."
     }

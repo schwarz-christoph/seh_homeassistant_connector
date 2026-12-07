@@ -37,9 +37,6 @@ class CaptronConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
     async def async_step_user(self, user_input=None):
         if not mqtt.mqtt_config_entry_enabled(self.hass):
             return self.async_abort(reason="mqtt_required")
-        mqtt_entry = self.hass.config_entries.async_entries(mqtt.DOMAIN)[0]
-        if not mqtt_entry.options.get("discovery", True):
-            return self.async_abort(reason="discovery_required")
 
         errors = {}
         if user_input is not None:

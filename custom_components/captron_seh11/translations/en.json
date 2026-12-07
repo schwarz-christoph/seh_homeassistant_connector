@@ -30,7 +30,6 @@
     },
     "abort": {
       "already_configured": "This CAPTRON hub is already configured.",
-      "discovery_required": "Enable discovery in the Home Assistant MQTT settings and try again.",
       "mqtt_required": "Set up MQTT in Home Assistant first and connect the CAPTRON hub to the same broker.",
       "reconfigure_successful": "Button discovery has been updated."
     }

@@ -93,6 +93,26 @@ class ConnectorTests(unittest.TestCase):
             retain=True,
         )
 
+    def test_rotation_persists_without_changing_ring_or_display(self):
+        self.bridge.control("1009/display", "123")
+        self.bridge.control("1009/effect", "Umlaufender Ring")
+        self.client.reset_mock()
+        self.bridge.control("1009/rotation", "180° (Kopfstehend)")
+        commands = [
+            json.loads(call.args[1])
+            for call in self.client.publish.call_args_list
+            if call.args[0].endswith("/Set/Data/Smc")
+        ]
+        self.assertEqual(len(commands), 1)
+        self.assertEqual(commands[0]["Address"], "1009")
+        self.assertEqual(commands[0]["Offset"], "BUTTON_ROTATE")
+        self.assertEqual(commands[0]["Payload"], "BUTTON_ROTATION_UPSIDEDOWN")
+
+        restarted = Connector(self.client, self.config, self.state_path)
+        self.assertEqual(restarted.buttons["1009"].rotation, "180° (Kopfstehend)")
+        self.assertEqual(restarted.buttons["1009"].effect, "Umlaufender Ring")
+        self.assertEqual(restarted.buttons["1009"].display, "123")
+
     @patch("custom_components.captron_seh11.connector.write_command")
     def test_discovered_buttons_are_persisted_and_individually_controllable(self, write):
         config = {**self.config, "modbus_host": "127.0.0.1"}

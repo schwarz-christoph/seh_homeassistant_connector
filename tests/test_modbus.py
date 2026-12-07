@@ -75,3 +75,33 @@ class ModbusTests(unittest.TestCase):
         modbus.write_command("127.0.0.1", "V0.3.11", "HUB", "SET_PARAMETER", "", "1000/1001")
         self.assertEqual(self.server.writes[1000], (0, 1, 0))
         self.assertEqual(self.server.writes[1100], (2, 4096, 4097))
+
+    def test_writes_ring_effects_and_rotation_independently(self):
+        for effect, register in (
+            ("CIRCLE_ANIMATED_CLOCK", 85),
+            ("ANIMATED_ARROW_RIGHT", 97),
+            ("FLASH_ARROW_DOWN_RIGHT", 109),
+        ):
+            with self.subTest(effect=effect):
+                modbus.write_command(
+                    "127.0.0.1",
+                    "V0.3.11",
+                    "1001",
+                    "SET_PARAMETER",
+                    "PRE_BUTTON_MODE",
+                    f"ENABLED/123/COLRED/{effect}/",
+                )
+                self.assertEqual(self.server.writes[1000][6], register)
+
+        self.server.writes.clear()
+        modbus.write_command(
+            "127.0.0.1",
+            "V0.3.11",
+            "1001",
+            "SET_PARAMETER",
+            "BUTTON_ROTATE",
+            "BUTTON_ROTATION_UPSIDEDOWN",
+        )
+        self.assertEqual(self.server.writes[1000][:3], (4097, 1, 3))
+        self.assertEqual(self.server.writes[1000][1012 - 1000], 1)
+        self.assertEqual(self.server.writes[1020], (1,))

@@ -10,6 +10,7 @@ from pathlib import Path
 from tempfile import NamedTemporaryFile
 from time import monotonic
 
+from .effects import RING_EFFECTS, ROTATIONS
 from .modbus import STATUS_SLOTS, read_buttons, write_command
 
 LOG = logging.getLogger(__name__)
@@ -29,7 +30,7 @@ COLORS = {
     "Cyan": "COLCYAN",
     "Weiß": "COLWHITE",
 }
-EFFECTS = {"Dauerlicht": "SOLID_RING", "Blinken": "FLASH_RING"}
+EFFECTS = {label: token for label, (token, _) in RING_EFFECTS.items()}
 DISPLAY_CHARS = frozenset("0123456789ABCEFGHIJLOPSTUY_bcdhilnoru")
 
 
@@ -70,6 +71,7 @@ class Button:
     display: str = ""
     locked: bool = False
     configured: bool = True
+    rotation: str | None = None
 
     def payload(self):
         quantity, text = display_fields(self.display)
@@ -212,8 +214,13 @@ class Connector:
 
     def apply_all(self):
         for address, button in self.buttons.items():
+            if button.rotation is not None:
+                self.rotate(address, button.rotation)
             self.apply_button(address, button)
         self.polling()
+
+    def rotate(self, address, rotation):
+        return self.command(address, "SET_PARAMETER", "BUTTON_ROTATE", ROTATIONS[rotation][0])
 
     def entity(self, kind, key, name, address=None, needs_hub=True, **options):
         device_id = self.hub_id if address is None else f"{self.hub_id}_{address}"
@@ -307,6 +314,7 @@ class Connector:
         for field, name, options in (
             ("color", "Ringfarbe", COLORS),
             ("effect", "Ringeffekt", EFFECTS),
+            ("rotation", "Drehung", ROTATIONS),
         ):
             self.entity(
                 "select",
@@ -526,6 +534,12 @@ class Connector:
             return
         if field == "identify" and value == "PRESS":
             self.command(address, "SET_STATUS", "SPECIAL_COMMANDS", "SHOW_CURRENT_ADDRESS")
+            return
+        if field == "rotation" and value in ROTATIONS:
+            if self.rotate(address, value):
+                button = replace(self.buttons[address], rotation=value)
+                self.save({**self.buttons, address: button}, None)
+            self.button_state(address)
             return
 
         changes = {}

@@ -7,6 +7,8 @@ from contextlib import contextmanager
 from itertools import count
 from time import sleep
 
+from .effects import RING_EFFECTS, ROTATIONS
+
 PORT = 502
 UNIT = 1
 STATUS_START = 110
@@ -27,7 +29,8 @@ COLORS = {
     "COLCYAN": 6,
     "COLWHITE": 7,
 }
-EFFECTS = {"SOLID_RING": 0, "FLASH_RING": 1, "CIRCLE_ANIMATED_CLOCK": 85}
+EFFECTS = {token: register for token, register in RING_EFFECTS.values()}
+ROTATION_VALUES = {token: register for token, register in ROTATIONS.values()}
 SPECIAL_COMMANDS = {"PRE_PRESSED_STATE": 0, "SHOW_CURRENT_ADDRESS": 4}
 
 
@@ -130,6 +133,8 @@ def write_command(host, firmware, address, command_type, offset, payload):
             ]
         elif command_type == "SET_STATUS" and offset == "SPECIAL_COMMANDS":
             registers = [target, 2, 4, *([0] * 8), SPECIAL_COMMANDS[payload]]
+        elif command_type == "SET_PARAMETER" and offset == "BUTTON_ROTATE":
+            registers = [target, 1, 3, *([0] * 9), ROTATION_VALUES[payload]]
         elif command_type == "SET_STATUS" and offset == "ADDRESS_TO_BE_ASSIGNED":
             registers = [target, 2, 5, *([0] * 10), int(payload, 16)]
         else:

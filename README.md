@@ -5,9 +5,9 @@ Der Connector verbindet einen CAPTRON SEH11 mit Home Assistant über MQTT. Der H
 ## Über den Home-Assistant-Marketplace installieren
 
 1. In Home Assistant **Einstellungen → Marketplace → Über Link hinzufügen** öffnen. `schwarz-christoph/seh_homeassistant_connector` eingeben und **CAPTRON SEH11** installieren. Falls Home Assistant nach dem Inhaltstyp fragt, **Integration** auswählen.
-2. Unter **Einstellungen → Geräte & Dienste** die Integration **MQTT** mit dem Broker verbinden, auf dem der SEH11 angemeldet ist. MQTT Discovery muss aktiviert sein.
+2. Unter **Einstellungen → Geräte & Dienste** die Integration **MQTT** mit dem Broker verbinden, auf dem der SEH11 angemeldet ist.
 3. Unter **Integration hinzufügen** nach **CAPTRON SEH11** suchen. Device-ID und Produktsegment des Hubs genau wie im MQTT-Topic eingeben. Für die automatische Tastererkennung die IP-Adresse des **SEH11** eintragen. Das Feld für vorhandene SMC-Taster kann dann leer bleiben.
-4. Die Seite **CAPTRON SEH11** listet die eingerichteten Hubs. Unter **Einstellungen → Geräte & Dienste → MQTT → Geräte** erscheinen der Hub mit Verbindung, Firmware und Anlernmodus sowie die registrierten Taster. Wenn Home Assistant nach der Installation einen Neustart anbietet, diesen zuerst ausführen.
+4. Unter **Einstellungen → Geräte & Dienste → CAPTRON SEH11** erscheinen der Hub und seine Taster. Wenn Home Assistant nach der Installation einen Neustart anbietet, diesen zuerst ausführen. Beim Update von einer älteren Version übernimmt die Integration die bisherigen Geräte- und Entitäts-IDs aus MQTT.
 
 Die Integration nutzt Home Assistants MQTT-Verbindung. Für denselben Hub jeweils eine Instanz des Connectors betreiben.
 
@@ -15,9 +15,9 @@ Die Integration nutzt Home Assistants MQTT-Verbindung. Für denselben Hub jeweil
 
 Bei einem bereits eingerichteten Hub unter **Einstellungen → Geräte & Dienste → CAPTRON SEH11** das Menü des Hub-Eintrags öffnen, **Neu konfigurieren** wählen und die IP-Adresse des SEH11 eintragen.
 
-Der Connector liest die Statusregister des Hubs nach dessen MQTT-Verbindung und danach jede Minute über Modbus TCP auf Port 502. Jede dort bestätigte SMC-Adresse erscheint als eigenes MQTT-Gerät. Die Adressen und Einstellungen werden gespeichert, sodass die Geräte auch nach einem Neustart verfügbar sind. Der Sensor **Tastererkennung** zeigt das Ergebnis an. Die Suche liest den zuletzt am Hub bekannten Tasterstatus. Taster, die darin noch fehlen, können über den Anlernmodus hinzugefügt werden.
+Der Connector liest die Statusregister des Hubs nach dessen MQTT-Verbindung und danach jede Minute über Modbus TCP auf Port 502. Jede dort bestätigte SMC-Adresse erscheint als eigenes Gerät unter **CAPTRON SEH11**. Die Adressen und Einstellungen werden gespeichert, sodass die Geräte auch nach einem Neustart verfügbar sind. Der Sensor **Tastererkennung** zeigt das Ergebnis an. Die Suche liest den zuletzt am Hub bekannten Tasterstatus. Taster, die darin noch fehlen, können über den Anlernmodus hinzugefügt werden.
 
-Ringfarbe, Effekt, Display, Berührungssperre und Adressanzeige lassen sich je Gerät steuern. Die Suche behält die Adressen und die vorhandene Ring- und Displaykonfiguration bei. Bei der ersten Änderung per Home Assistant übernimmt der Connector die Steuerung dieses Tasters. Mit hinterlegter Hub-IP nutzt er Modbus für die Tasterbefehle und die Polling-Liste. Ohne Hub-IP sendet er diese Befehle über MQTT. Tastendrücke empfängt er in beiden Fällen über MQTT.
+Ringfarbe, Effekt, Display, Drehung, Berührungssperre und Adressanzeige lassen sich je Gerät steuern. Die Drehung schaltet zwischen 0° und 180° um. Diagonalpfeile benötigen laut CAPTRON mindestens SMC-Firmware V5.3.7. Die Suche behält die Adressen und die vorhandene Ring- und Displaykonfiguration bei. Bei der ersten Änderung per Home Assistant übernimmt der Connector die Steuerung dieses Tasters. Mit hinterlegter Hub-IP nutzt er Modbus für die Tasterbefehle und die Polling-Liste. Ohne Hub-IP sendet er diese Befehle über MQTT. Tastendrücke empfängt er in beiden Fällen über MQTT.
 
 <!-- ha-marketplace:exclude-start -->
 ## Als eigenständigen Dienst ausführen
