@@ -5,6 +5,7 @@ import logging
 import os
 import re
 from dataclasses import asdict, dataclass, replace
+from datetime import datetime
 from ipaddress import ip_address
 from pathlib import Path
 from tempfile import NamedTemporaryFile
@@ -72,9 +73,11 @@ class Button:
     locked: bool = False
     configured: bool = True
     rotation: str | None = None
+    reset_after_press: bool = True
+    show_time: bool = False
 
-    def payload(self):
-        quantity, text = display_fields(self.display)
+    def payload(self, clock_display=None):
+        quantity, text = display_fields(self.display if clock_display is None else clock_display)
         return "/".join(
             (
                 "DISABLED" if self.locked else "ENABLED",
@@ -87,7 +90,9 @@ class Button:
 
 
 class Connector:
-    def __init__(self, client, config, state_path, discovery_prefix="homeassistant"):
+    def __init__(
+        self, client, config, state_path, discovery_prefix="homeassistant", clock=datetime.now
+    ):
         product, device_id = config.get("product", "SEH11"), config["device_id"]
         for token in (product, device_id):
             if not isinstance(token, str) or not re.fullmatch(r"[A-Za-z0-9_-]+", token):
@@ -98,6 +103,7 @@ class Connector:
         self.name = config.get("name", f"CAPTRON {product} {device_id}")
         self.captron = f"captron.com/{product}/nd/{device_id}"
         self.topic = f"captron_ha/{product}/{device_id}"
+        self.clock = clock
         self.input_topics = (
             f"{self.captron}/Pub/MAM",
             f"{self.captron}/Pub/Data/Smc",
@@ -109,6 +115,8 @@ class Connector:
         if self.modbus_host:
             self.modbus_host = str(ip_address(self.modbus_host))
         self.buttons = {}
+        self.awaiting_reset = set()
+        self.applied_clock = {}
         self.pending = None
         self.phase = None
         self.deadline = 0
@@ -116,6 +124,7 @@ class Connector:
         self.last_seen = None
         self.next_probe = 0
         self.next_discovery = 0
+        self.next_clock_refresh = 0
         self.firmware = None
 
         if state_path.exists():
@@ -192,15 +201,35 @@ class Connector:
         return True
 
     def pre(self, address):
-        return self.command(address, "SET_STATUS", "SPECIAL_COMMANDS", "PRE_PRESSED_STATE")
+        if not self.command(address, "SET_STATUS", "SPECIAL_COMMANDS", "PRE_PRESSED_STATE"):
+            return False
+        if address == "ALL_SENSORS":
+            self.awaiting_reset.clear()
+        else:
+            self.awaiting_reset.discard(address)
+        return True
 
-    def apply_button(self, address, button):
+    def apply_button(self, address, button, clock_display=None):
+        if button.show_time and clock_display is None:
+            clock_display = self.clock().strftime("%H%M")
         if button.configured:
-            payload = button.payload()
+            payload = button.payload(clock_display)
             for offset in ("PRE_BUTTON_MODE", "POST_BUTTON_MODE"):
                 if not self.command(address, "SET_PARAMETER", offset, payload):
                     return False
-        return self.pre(address)
+        if address not in self.awaiting_reset and not self.pre(address):
+            return False
+        if clock_display is None:
+            self.applied_clock.pop(address, None)
+        else:
+            self.applied_clock[address] = clock_display
+        return True
+
+    def refresh_clocks(self):
+        clock_display = self.clock().strftime("%H%M")
+        for address, button in self.buttons.items():
+            if button.show_time and self.applied_clock.get(address) != clock_display:
+                self.apply_button(address, button, clock_display)
 
     def polling(self):
         limit = STATUS_SLOTS if self.modbus_host else MAX_POLLING
@@ -338,14 +367,28 @@ class Connector:
             command_topic=f"{self.topic}/set/{address}/display",
             value_template="{{ value_json.display }}",
         )
+        for field, name in (
+            ("locked", "Berührungssperre"),
+            ("reset_after_press", "Nach Berührung zurücksetzen"),
+            ("show_time", "Uhrzeit anzeigen"),
+        ):
+            self.entity(
+                "switch",
+                field,
+                name,
+                address,
+                state_topic=state_topic,
+                command_topic=f"{self.topic}/set/{address}/{field}",
+                value_template="{{ 'ON' if value_json." + field + " else 'OFF' }}",
+                **({"entity_category": "config"} if field != "locked" else {}),
+            )
         self.entity(
-            "switch",
-            "locked",
-            "Berührungssperre",
+            "button",
+            "reset",
+            "Taster zurücksetzen",
             address,
-            state_topic=state_topic,
-            command_topic=f"{self.topic}/set/{address}/locked",
-            value_template="{{ 'ON' if value_json.locked else 'OFF' }}",
+            entity_category="config",
+            command_topic=f"{self.topic}/set/{address}/reset",
         )
         self.entity(
             "button",
@@ -395,6 +438,9 @@ class Connector:
         if now >= self.next_probe:
             self.client.publish(f"{self.captron}/Get/MAM")
             self.next_probe = now + PROBE_INTERVAL
+        if self.last_seen is not None and self.pending is None and now >= self.next_clock_refresh:
+            self.next_clock_refresh = now + 5
+            self.refresh_clocks()
         if (
             self.modbus_host
             and self.last_seen is not None
@@ -513,7 +559,10 @@ class Connector:
             self.discover_button(address)
             self.state("learning", f"SMC {address} hinzugefügt.")
         elif self.pending is None and address in self.buttons and not self.buttons[address].locked:
-            self.pre(address)
+            if self.buttons[address].reset_after_press:
+                self.pre(address)
+            else:
+                self.awaiting_reset.add(address)
             self.client.publish(f"{self.topic}/{address}/press", '{"event_type":"press"}')
         elif self.pending is None and valid_address(address) and address not in self.buttons:
             LOG.info(
@@ -536,6 +585,19 @@ class Connector:
         if field == "identify" and value == "PRESS":
             self.command(address, "SET_STATUS", "SPECIAL_COMMANDS", "SHOW_CURRENT_ADDRESS")
             return
+        if field == "reset" and value == "PRESS":
+            self.pre(address)
+            return
+        if field == "reset_after_press" and value in {"ON", "OFF"}:
+            button = replace(self.buttons[address], reset_after_press=value == "ON")
+            if (
+                not button.reset_after_press
+                or address not in self.awaiting_reset
+                or self.pre(address)
+            ):
+                self.save({**self.buttons, address: button}, None)
+            self.button_state(address)
+            return
         if field == "rotation" and value in ROTATIONS:
             if self.rotate(address, value):
                 button = replace(self.buttons[address], rotation=value)
@@ -551,8 +613,8 @@ class Connector:
         elif field == "display":
             display_fields(value)
             changes["display"] = value
-        elif field == "locked" and value in {"ON", "OFF"}:
-            changes["locked"] = value == "ON"
+        elif field in {"locked", "show_time"} and value in {"ON", "OFF"}:
+            changes[field] = value == "ON"
         else:
             return
         button = replace(self.buttons[address], configured=True, **changes)

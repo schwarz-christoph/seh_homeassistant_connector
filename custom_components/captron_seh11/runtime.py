@@ -17,6 +17,7 @@ from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.entity import entity_sources
 from homeassistant.helpers.event import async_track_time_interval
+from homeassistant.util import dt as dt_util
 
 from .connector import Connector
 from .entities import PLATFORMS
@@ -65,6 +66,7 @@ class Runtime:
                 dict(entry.data),
                 state_path(hass, entry),
                 prefix,
+                dt_util.now,
             )
         except (OSError, ValueError, KeyError) as exc:
             raise ConfigEntryError(str(exc)) from exc

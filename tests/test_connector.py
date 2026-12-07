@@ -1,5 +1,6 @@
 import json
 import unittest
+from datetime import datetime
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from time import monotonic
@@ -24,6 +25,13 @@ class ConnectorTests(unittest.TestCase):
         self.bridge.ready()
         self.bridge.mam({"SoftwareVersion": "V0.3.7"})
         self.client.reset_mock()
+
+    def commands(self):
+        return [
+            json.loads(call.args[1])
+            for call in self.client.publish.call_args_list
+            if call.args[0].endswith("/Set/Data/Smc")
+        ]
 
     def test_display_quantity_text_and_clear(self):
         self.assertEqual(display_fields("42"), ("42", ""))
@@ -112,6 +120,56 @@ class ConnectorTests(unittest.TestCase):
         self.assertEqual(restarted.buttons["1009"].rotation, "180° (Kopfstehend)")
         self.assertEqual(restarted.buttons["1009"].effect, "Umlaufender Ring")
         self.assertEqual(restarted.buttons["1009"].display, "123")
+
+    def test_press_emits_event_and_waits_for_manual_reset_when_configured(self):
+        self.bridge.control("1009/reset_after_press", "OFF")
+        self.client.reset_mock()
+        self.bridge.press(
+            {"Address": "1009", "CommandType": "SET_STATUS", "Payload": "POST_PRESSED_STATE"}
+        )
+        self.assertFalse(self.commands())
+        self.client.publish.assert_any_call(
+            f"{self.bridge.topic}/1009/press", '{"event_type":"press"}'
+        )
+
+        self.bridge.clock = Mock(return_value=datetime(2026, 12, 7, 7, 4))
+        self.bridge.control("1009/show_time", "ON")
+        self.assertNotIn("PRE_PRESSED_STATE", [cmd["Payload"] for cmd in self.commands()])
+
+        self.bridge.control("1009/reset", "PRESS")
+        self.assertEqual(self.commands()[-1]["Payload"], "PRE_PRESSED_STATE")
+        restarted = Connector(self.client, self.config, self.state_path)
+        self.assertFalse(restarted.buttons["1009"].reset_after_press)
+
+    def test_clock_updates_once_per_minute_and_restores_manual_display(self):
+        self.bridge.control("1009/display", "123")
+        self.bridge.control("1009/color", "Blau")
+        self.bridge.clock = clock = Mock(return_value=datetime(2026, 12, 7, 7, 4))
+        self.client.reset_mock()
+        self.bridge.control("1009/show_time", "ON")
+        self.assertIn(
+            "ENABLED//COLBLUE/SOLID_RING/0704", [cmd["Payload"] for cmd in self.commands()]
+        )
+        self.assertEqual(self.bridge.buttons["1009"].display, "123")
+
+        self.client.reset_mock()
+        now = monotonic()
+        self.bridge.tick(now)
+        self.assertFalse(self.commands())
+
+        clock.return_value = datetime(2026, 12, 7, 7, 5)
+        self.bridge.tick(now + 6)
+        self.assertIn(
+            "ENABLED//COLBLUE/SOLID_RING/0705", [cmd["Payload"] for cmd in self.commands()]
+        )
+        restarted = Connector(self.client, self.config, self.state_path)
+        self.assertTrue(restarted.buttons["1009"].show_time)
+
+        self.client.reset_mock()
+        self.bridge.control("1009/show_time", "OFF")
+        self.assertIn(
+            "ENABLED/123/COLBLUE/SOLID_RING/", [cmd["Payload"] for cmd in self.commands()]
+        )
 
     @patch("custom_components.captron_seh11.connector.write_command")
     def test_discovered_buttons_are_persisted_and_individually_controllable(self, write):

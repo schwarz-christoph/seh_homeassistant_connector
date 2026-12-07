@@ -19,6 +19,9 @@ Der Connector liest die Statusregister des Hubs nach dessen MQTT-Verbindung und 
 
 Ringfarbe, Effekt, Display und Berührungssperre lassen sich je Gerät steuern. Unter **Konfiguration** legt **Drehung** die Ausrichtung des Tasters auf 0° oder 180° fest. **Adresse anzeigen** steht unter **Diagnose**. Diagonalpfeile benötigen laut CAPTRON mindestens SMC-Firmware V5.3.7. Die Suche behält die Adressen und die vorhandene Ring- und Displaykonfiguration bei. Bei der ersten Änderung per Home Assistant übernimmt der Connector die Steuerung dieses Tasters. Mit hinterlegter Hub-IP nutzt er Modbus für die Tasterbefehle und die Polling-Liste. Ohne Hub-IP sendet er diese Befehle über MQTT. Tastendrücke empfängt er in beiden Fällen über MQTT.
 
+- **Nach Berührung zurücksetzen** ist standardmäßig aktiv. Der Taster wechselt nach einer Berührung wieder in den Grundzustand und ist für die nächste Berührung bereit. Bei ausgeschalteter Option bleibt der Taster im Bestätigungszustand, bis **Taster zurücksetzen** ausgelöst wird.
+- **Uhrzeit anzeigen** verwendet das vierstellige Format `HHMM`, etwa `0704` für 7:04 Uhr. Die Anzeige wird minütlich aktualisiert. Nach dem Ausschalten erscheint wieder der gespeicherte Displaytext. Die Integration verwendet die Zeitzone von Home Assistant. Der eigenständige Dienst verwendet seine lokale Zeitzone, die sich über `TZ` in `.env` einstellen lässt.
+
 <!-- ha-marketplace:exclude-start -->
 ## Als eigenständigen Dienst ausführen
 
@@ -68,7 +71,7 @@ Die Marketplace-Integration speichert Tasterzuordnungen und Einstellungen im Kon
 
 ## Funktionsumfang und Prüfung
 
-- Die reguläre Berührung wird durch `POST_PRESSED_STATE` ausgelöst. Der Connector setzt den Taster zur nächsten Berührung in `PRE` zurück.
+- Der Hub meldet eine reguläre Berührung mit `POST_PRESSED_STATE`. Das automatische und manuelle Zurücksetzen verwenden `PRE_PRESSED_STATE`.
 - Mit Modbus-Polling kann der Hub alle erkannten Adressen abfragen, soweit das Modell sie unterstützt. Bei reinem MQTT-Polling stehen Tastendruck-Ereignisse für die ersten sechs Adressen in aufsteigender Reihenfolge zur Verfügung.
 - Die Ringfarbe ist eine Auswahl aus sieben Farben und **Aus**. Ring und Display zeigen in HA die vom Connector gespeicherten Sollwerte, da das SDK für diese Befehle keinen bestätigten Istwert beschreibt. Ein leeres Displayfeld löscht die Anzeige. Eine Zahl zwischen 1 und 9999 wird zentriert, sonst sind bis zu vier 7-Segment-Zeichen möglich.
 - Der Hub wird über `Get/MAM` geprüft. Nach einer erkannten Wiederverbindung sendet der Connector die gespeicherten Einstellungen und das Polling erneut. Der erste Betrieb setzt daher eine Firmware voraus, die auf `Get/MAM` mit Geräteinformationen antwortet.
