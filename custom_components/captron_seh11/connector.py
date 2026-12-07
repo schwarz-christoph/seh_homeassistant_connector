@@ -5,13 +5,17 @@ import logging
 import os
 import re
 from dataclasses import asdict, dataclass, replace
+from ipaddress import ip_address
 from pathlib import Path
 from tempfile import NamedTemporaryFile
 from time import monotonic
 
+from .modbus import read_buttons
+
 LOG = logging.getLogger(__name__)
 MAX_POLLING = 6
 PROBE_INTERVAL = 15
+DISCOVERY_INTERVAL = 60
 HUB_TIMEOUT = 45
 LEARN_TIMEOUT = 90
 
@@ -65,6 +69,7 @@ class Button:
     effect: str = "Dauerlicht"
     display: str = ""
     locked: bool = False
+    configured: bool = True
 
     def payload(self):
         quantity, text = display_fields(self.display)
@@ -98,6 +103,9 @@ class Connector:
         )
         self.ha = discovery_prefix
         self.state_path = state_path
+        self.modbus_host = config.get("modbus_host")
+        if self.modbus_host:
+            self.modbus_host = str(ip_address(self.modbus_host))
         self.buttons = {}
         self.pending = None
         self.phase = None
@@ -105,6 +113,7 @@ class Connector:
         self.connected = False
         self.last_seen = None
         self.next_probe = 0
+        self.next_discovery = 0
         self.firmware = None
 
         if state_path.exists():
@@ -122,8 +131,6 @@ class Connector:
             not valid_address(self.pending) or self.pending in self.buttons
         ):
             raise ValueError("Die reservierte Anlernadresse ist ungültig oder bereits vergeben.")
-        if len(self.buttons) + (self.pending is not None) > MAX_POLLING:
-            raise ValueError(f"MQTT-Polling unterstützt bis zu {MAX_POLLING} Adressen.")
         for address, button in self.buttons.items():
             if (
                 not valid_address(address)
@@ -176,15 +183,16 @@ class Connector:
         self.command(address, "SET_STATUS", "SPECIAL_COMMANDS", "PRE_PRESSED_STATE")
 
     def apply_button(self, address, button):
-        payload = button.payload()
-        self.command(address, "SET_PARAMETER", "PRE_BUTTON_MODE", payload)
-        self.command(address, "SET_PARAMETER", "POST_BUTTON_MODE", payload)
+        if button.configured:
+            payload = button.payload()
+            self.command(address, "SET_PARAMETER", "PRE_BUTTON_MODE", payload)
+            self.command(address, "SET_PARAMETER", "POST_BUTTON_MODE", payload)
         self.pre(address)
 
     def polling(self):
-        addresses = sorted(self.buttons)
+        addresses = sorted(self.buttons)[:MAX_POLLING]
         if self.phase == "verify":
-            addresses.append(self.pending)
+            addresses = [*addresses[: MAX_POLLING - 1], self.pending]
         # With an empty registry, leave any polling configured by another client alone.
         if addresses or self.pending is not None:
             self.command("HUB", "SET_PARAMETER", "", "/".join(addresses) or "0000")
@@ -250,6 +258,14 @@ class Connector:
             needs_hub=False,
             entity_category="diagnostic",
             state_topic=f"{self.topic}/learning",
+        )
+        self.entity(
+            "sensor",
+            "discovery",
+            "Tastererkennung",
+            needs_hub=False,
+            entity_category="diagnostic",
+            state_topic=f"{self.topic}/discovery",
         )
         for key, name in (
             ("learn", "Anlernen starten"),
@@ -332,10 +348,15 @@ class Connector:
         self.phase = None
         self.last_seen = None
         self.next_probe = 0
+        self.next_discovery = 0
         self.state("hub", "offline")
         self.state("bridge", "online")
         self.discover()
         self.learning_status()
+        self.state(
+            "discovery",
+            "Warte auf Hub" if self.modbus_host else "IP-Adresse in der Integration eintragen",
+        )
 
     def tick(self, now):
         if not self.connected:
@@ -352,6 +373,36 @@ class Connector:
         if now >= self.next_probe:
             self.client.publish(f"{self.captron}/Get/MAM")
             self.next_probe = now + PROBE_INTERVAL
+        if (
+            self.modbus_host
+            and self.last_seen is not None
+            and self.pending is None
+            and now >= self.next_discovery
+        ):
+            self.next_discovery = now + DISCOVERY_INTERVAL
+            self.scan_buttons()
+
+    def scan_buttons(self):
+        try:
+            addresses = read_buttons(self.modbus_host, self.firmware)
+        except (OSError, ValueError) as exc:
+            LOG.warning("SMC-Status für %s konnte nicht gelesen werden: %s", self.modbus_host, exc)
+            self.state("discovery", "SMC-Status nicht lesbar · IP und Port 502 prüfen")
+            return
+        new = sorted(addresses.difference(self.buttons))
+        if new:
+            buttons = {address: Button(f"SMC {address}", configured=False) for address in new}
+            try:
+                self.save({**self.buttons, **buttons}, None)
+            except OSError as exc:
+                LOG.warning("Erkannte Taster konnten nicht gespeichert werden: %s", exc)
+                self.state("discovery", "Erkannte Taster konnten nicht gespeichert werden")
+                return
+            for address in new:
+                self.pre(address)
+                self.discover_button(address)
+            self.polling()
+        self.state("discovery", f"{len(addresses)} SMC im Hub-Status gefunden")
 
     def mam(self, message):
         firmware = message.get("SoftwareVersion")
@@ -367,6 +418,7 @@ class Connector:
         self.state("firmware", firmware)
         if was_offline:
             LOG.info("Hub %s antwortet mit Firmware %s", self.captron, firmware)
+            self.next_discovery = 0
             self.apply_all()
             self.state("hub", "online")
 
@@ -384,9 +436,6 @@ class Connector:
         if self.phase is not None:
             return
         if self.pending is None:
-            if len(self.buttons) >= MAX_POLLING:
-                self.state("learning", f"Polling-Limit erreicht ({MAX_POLLING} Taster).")
-                return
             addresses = [int(address, 16) for address in self.buttons]
             next_address = max([0x0FFF, *addresses]) + 1
             if next_address >= 0xFFFE:
@@ -468,7 +517,7 @@ class Connector:
             changes["locked"] = value == "ON"
         else:
             return
-        button = replace(self.buttons[address], **changes)
+        button = replace(self.buttons[address], configured=True, **changes)
         self.save({**self.buttons, address: button}, None)
         self.apply_button(address, button)
         self.button_state(address)

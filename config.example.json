@@ -2,5 +2,6 @@
   "product": "SEH11",
   "device_id": "HierDieDeviceIdVomSEHEintragen",
   "name": "CAPTRON SEH11",
+  "modbus_host": "",
   "buttons": {}
 }

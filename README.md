@@ -6,10 +6,18 @@ Der Connector verbindet einen CAPTRON SEH11 mit Home Assistant über MQTT. Der H
 
 1. In Home Assistant **Einstellungen → Marketplace → Über Link hinzufügen** öffnen. `schwarz-christoph/seh_homeassistant_connector` eingeben und **CAPTRON SEH11** installieren. Falls Home Assistant nach dem Inhaltstyp fragt, **Integration** auswählen.
 2. Unter **Einstellungen → Geräte & Dienste** die Integration **MQTT** mit dem Broker verbinden, auf dem der SEH11 angemeldet ist. MQTT Discovery muss aktiviert sein.
-3. Unter **Integration hinzufügen** nach **CAPTRON SEH11** suchen. Device-ID und Produktsegment des Hubs genau wie im MQTT-Topic eingeben. Bereits adressierte SMC-Taster mit Adresse und optionalem Namen eintragen, einen pro Zeile, etwa `1000 Flur`.
+3. Unter **Integration hinzufügen** nach **CAPTRON SEH11** suchen. Device-ID und Produktsegment des Hubs genau wie im MQTT-Topic eingeben. Für die automatische Tastererkennung die IP-Adresse des **SEH11** eintragen. Das Feld für vorhandene SMC-Taster kann dann leer bleiben.
 4. Die Seite **CAPTRON SEH11** listet die eingerichteten Hubs. Unter **Einstellungen → Geräte & Dienste → MQTT → Geräte** erscheinen der Hub mit Verbindung, Firmware und Anlernmodus sowie die registrierten Taster. Wenn Home Assistant nach der Installation einen Neustart anbietet, diesen zuerst ausführen.
 
 Die Integration nutzt Home Assistants MQTT-Verbindung. Für denselben Hub jeweils eine Instanz des Connectors betreiben.
+
+## Vorhandene Taster automatisch erkennen
+
+Bei einem bereits eingerichteten Hub unter **Einstellungen → Geräte & Dienste → CAPTRON SEH11** das Menü des Hub-Eintrags öffnen, **Neu konfigurieren** wählen und die IP-Adresse des SEH11 eintragen.
+
+Der Connector liest die Statusregister des Hubs nach dessen MQTT-Verbindung und danach jede Minute über Modbus TCP auf Port 502. Jede dort bestätigte SMC-Adresse erscheint als eigenes MQTT-Gerät. Die Adressen und Einstellungen werden gespeichert, sodass die Geräte auch nach einem Neustart verfügbar sind. Der Sensor **Tastererkennung** zeigt das Ergebnis an. Die Suche liest den zuletzt am Hub bekannten Tasterstatus. Taster, die darin noch fehlen, können über den Anlernmodus hinzugefügt werden.
+
+Ringfarbe, Effekt, Display, Berührungssperre und Adressanzeige lassen sich je Gerät steuern. Die Suche behält die Adressen und die vorhandene Ring- und Displaykonfiguration bei. Bei der ersten Änderung per Home Assistant übernimmt der Connector die Steuerung dieses Tasters.
 
 <!-- ha-marketplace:exclude-start -->
 ## Als eigenständigen Dienst ausführen
@@ -23,7 +31,7 @@ Die Integration nutzt Home Assistants MQTT-Verbindung. Für denselben Hub jeweil
    ```
 
 3. In `.env` Broker-Adresse, Port und gegebenenfalls Broker-Zugangsdaten eintragen. In `config.json` die Device-ID des SEH11 eintragen. Sie steht auf dem Hub und muss einschließlich Groß-/Kleinschreibung mit dem CAPTRON-MQTT-Topic übereinstimmen. `product` ist das Produktsegment desselben Topics. Bei Bedarf zeigt die MQTT-Integration unter **Auf ein Topic hören** mit `captron.com/+/nd/+/Pub/#` die Topics eines bereits verbundenen Hubs.
-4. Existierende SMC-Adressen unter `buttons` mit einem Namen eintragen, beispielsweise `"buttons": {"1000": "Flur", "1001": "Küche"}`. Für einen Hub ohne registrierte Taster kann die Liste leer bleiben. Sobald der Connector bekannte Taster verwaltet, übernimmt er die Polling-Liste sowie PRE-/POST-Konfiguration des Hubs.
+4. Für die automatische Erkennung `modbus_host` auf die IP-Adresse des SEH11 setzen. Bereits bekannte SMC-Adressen können unter `buttons` mit einem Namen eingetragen werden, beispielsweise `"buttons": {"1000": "Flur", "1001": "Küche"}`.
 5. Den Connector starten.
 
    ```sh
@@ -61,7 +69,7 @@ Die Marketplace-Integration speichert Tasterzuordnungen und Einstellungen im Kon
 ## Funktionsumfang und Prüfung
 
 - Die reguläre Berührung wird durch `POST_PRESSED_STATE` ausgelöst. Der Connector setzt den Taster zur nächsten Berührung in `PRE` zurück.
-- Die MQTT-Polling-Konfiguration des SDK umfasst bis zu sechs Adressen pro Hub, einschließlich eines Tasterkandidaten beim Testdruck.
+- Tastendruck-Ereignisse stehen per MQTT-Polling für die ersten sechs Adressen in aufsteigender Reihenfolge zur Verfügung. Beim Anlernen belegt der Kandidat vorübergehend einen Platz. Fernsteuerung ist für alle erkannten Adressen möglich.
 - Die Ringfarbe ist eine Auswahl aus sieben Farben und **Aus**. Ring und Display zeigen in HA die vom Connector gespeicherten Sollwerte, da das SDK für diese Befehle keinen bestätigten Istwert beschreibt. Ein leeres Displayfeld löscht die Anzeige. Eine Zahl zwischen 1 und 9999 wird zentriert, sonst sind bis zu vier 7-Segment-Zeichen möglich.
 - Der Hub wird über `Get/MAM` geprüft. Nach einer erkannten Wiederverbindung sendet der Connector die gespeicherten Einstellungen und das Polling erneut. Der erste Betrieb setzt daher eine Firmware voraus, die auf `Get/MAM` mit Geräteinformationen antwortet.
 - Erste Version für SMC-Taster. Externe LED-Streifen und Langdruck benötigen eigene Hardware-Validierung.
@@ -76,4 +84,4 @@ Zusätzlich kann der MQTT-Ablauf gegen einen **separaten Testbroker** auf `127.0
 MQTT_TEST_PORT=18883 python -m unittest discover -s tests -v
 ```
 
-Protokollreferenz: [CAPTRON MQTT Communication](https://docs.captron.com/de/trms/seh/mqtt-interface) und [CAPTRON smartLED MQTT Trainer Guide](https://docs.captron.com/application-notes/smartled-trainer-guide).
+Protokollreferenz: [CAPTRON MQTT Communication](https://docs.captron.com/de/trms/seh/mqtt-interface), [SMC-Statusregister](https://docs.captron.com/trms/seh/modbus-interface#smc-button-status-input-registers) und [CAPTRON smartLED MQTT Trainer Guide](https://docs.captron.com/application-notes/smartled-trainer-guide).

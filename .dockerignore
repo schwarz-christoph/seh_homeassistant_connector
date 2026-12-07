@@ -6,3 +6,4 @@
 !custom_components/captron_seh11/
 !custom_components/captron_seh11/__init__.py
 !custom_components/captron_seh11/connector.py
+!custom_components/captron_seh11/modbus.py

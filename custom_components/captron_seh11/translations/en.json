@@ -7,22 +7,32 @@
         "data": {
           "device_id": "Hub device ID",
           "product": "MQTT product segment",
-          "buttons": "Existing SMC buttons (optional)"
+          "buttons": "Existing SMC buttons (optional)",
+          "modbus_host": "SEH11 IP address (optional)"
         },
         "data_description": {
-          "buttons": "One per line. Enter the hexadecimal address and optionally a name, for example 1000 Hallway. Leave empty to pair new buttons later."
+          "buttons": "One per line. Enter the hexadecimal address and optionally a name, for example 1000 Hallway. Leave empty to pair new buttons later.",
+          "modbus_host": "With the IP address, the connector reads existing buttons over Modbus TCP and adds them automatically."
+        }
+      },
+      "reconfigure": {
+        "title": "Automatic button discovery",
+        "description": "With the IP address, the connector reads existing buttons over Modbus TCP and adds them automatically.",
+        "data": {
+          "modbus_host": "SEH11 IP address (optional)"
         }
       }
     },
     "error": {
       "invalid_address": "Enter a unique four-character hexadecimal address per line.",
       "invalid_topic": "Use only letters, digits, hyphens and underscores.",
-      "polling_limit": "The hub can poll up to six addresses over MQTT."
+      "invalid_ip": "Enter a valid IP address."
     },
     "abort": {
       "already_configured": "This CAPTRON hub is already configured.",
       "discovery_required": "Enable discovery in the Home Assistant MQTT settings and try again.",
-      "mqtt_required": "Set up MQTT in Home Assistant first and connect the CAPTRON hub to the same broker."
+      "mqtt_required": "Set up MQTT in Home Assistant first and connect the CAPTRON hub to the same broker.",
+      "reconfigure_successful": "Button discovery has been updated."
     }
   }
 }

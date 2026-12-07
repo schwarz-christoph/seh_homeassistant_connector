@@ -4,7 +4,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from time import monotonic
 from types import SimpleNamespace
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 
 from custom_components.captron_seh11.connector import (
     HUB_TIMEOUT,
@@ -92,3 +92,45 @@ class ConnectorTests(unittest.TestCase):
             qos=1,
             retain=True,
         )
+
+    def test_discovered_buttons_are_persisted_and_individually_controllable(self):
+        config = {**self.config, "modbus_host": "127.0.0.1"}
+        bridge = Connector(self.client, config, self.state_path)
+        bridge.ready()
+        bridge.mam({"Version": "V0.3.11-1-calf_seh11"})
+        self.client.reset_mock()
+        with patch(
+            "custom_components.captron_seh11.connector.read_buttons",
+            return_value={f"{address:04X}" for address in range(0x1000, 0x1008)},
+        ):
+            bridge.tick(monotonic())
+        self.assertIn("1007", bridge.buttons)
+        self.assertFalse(bridge.buttons["1007"].configured)
+        commands = [
+            json.loads(call.args[1])
+            for call in self.client.publish.call_args_list
+            if call.args[0].endswith("/Set/Data/Smc")
+        ]
+        self.assertEqual(
+            [cmd["Payload"] for cmd in commands if cmd["Address"] == "HUB"],
+            ["1000/1001/1002/1003/1004/1005"],
+        )
+        self.assertFalse(any(cmd["Offset"] == "PRE_BUTTON_MODE" for cmd in commands))
+        self.assertTrue(
+            any(
+                call.args[0] == f"homeassistant/event/{bridge.hub_id}_1007/press/config"
+                for call in self.client.publish.call_args_list
+            )
+        )
+
+        restarted = Connector(self.client, config, self.state_path)
+        restarted.mam({"Version": "V0.3.11-1-calf_seh11"})
+        self.client.reset_mock()
+        restarted.control("1007/color", "Grün")
+        commands = [
+            json.loads(call.args[1])
+            for call in self.client.publish.call_args_list
+            if call.args[0].endswith("/Set/Data/Smc")
+        ]
+        self.assertEqual({cmd["Address"] for cmd in commands}, {"1007"})
+        self.assertIn("ENABLED//COLGREEN/SOLID_RING/@@@@", [cmd["Payload"] for cmd in commands])
