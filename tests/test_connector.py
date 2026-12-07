@@ -171,6 +171,71 @@ class ConnectorTests(unittest.TestCase):
             "ENABLED/123/COLBLUE/SOLID_RING/", [cmd["Payload"] for cmd in self.commands()]
         )
 
+    def test_inactive_button_stays_dark_and_suppresses_press_events(self):
+        self.bridge.control("1009/display", "123")
+        self.bridge.control("1009/color", "Blau")
+        self.bridge.control("1009/effect", "Blinken")
+        self.client.reset_mock()
+        self.bridge.control("1009/enabled", "OFF")
+        dark = "DISABLED//COLOFF/SOLID_RING/@@@@"
+        self.assertEqual(
+            [(cmd["Offset"], cmd["Payload"]) for cmd in self.commands()],
+            [
+                ("PRE_BUTTON_MODE", dark),
+                ("POST_BUTTON_MODE", dark),
+                ("SPECIAL_COMMANDS", "PRE_PRESSED_STATE"),
+            ],
+        )
+
+        self.client.reset_mock()
+        self.bridge.press(
+            {"Address": "1009", "CommandType": "SET_STATUS", "Payload": "POST_PRESSED_STATE"}
+        )
+        self.client.publish.assert_not_called()
+        self.bridge.control("1009/identify", "PRESS")
+        self.bridge.control("1009/show_time", "ON")
+        self.bridge.refresh_clocks()
+        self.assertFalse(self.commands())
+        self.assertEqual(self.bridge.buttons["1009"].display, "123")
+
+        self.client.reset_mock()
+        clock = Mock(return_value=datetime(2026, 12, 7, 7, 4))
+        restarted = Connector(self.client, self.config, self.state_path, clock=clock)
+        self.assertFalse(restarted.buttons["1009"].enabled)
+        restarted.mam({"SoftwareVersion": "V0.3.7"})
+        self.assertIn(dark, [cmd["Payload"] for cmd in self.commands()])
+
+        self.client.reset_mock()
+        restarted.control("1009/enabled", "ON")
+        self.assertIn(
+            "ENABLED//COLBLUE/FLASH_RING/0704", [cmd["Payload"] for cmd in self.commands()]
+        )
+        restarted.control("1009/show_time", "OFF")
+        self.assertIn(
+            "ENABLED/123/COLBLUE/FLASH_RING/", [cmd["Payload"] for cmd in self.commands()]
+        )
+
+    def test_failed_power_change_restores_previous_output(self):
+        self.bridge.control("1009/display", "123")
+        with patch.object(
+            self.bridge, "command", side_effect=[True, False, True, True, True]
+        ) as command:
+            self.bridge.control("1009/enabled", "OFF")
+        self.assertTrue(self.bridge.buttons["1009"].enabled)
+        self.assertEqual(
+            command.call_args_list[-3].args[2:],
+            ("PRE_BUTTON_MODE", "ENABLED/123/COLOFF/SOLID_RING/"),
+        )
+
+    def test_learning_restores_inactive_display_before_broadcasting_pre_state(self):
+        self.bridge.control("1009/enabled", "OFF")
+        self.client.reset_mock()
+        self.bridge.learn()
+        commands = [(cmd["Address"], cmd["Offset"], cmd["Payload"]) for cmd in self.commands()]
+        dark = ("1009", "PRE_BUTTON_MODE", "DISABLED//COLOFF/SOLID_RING/@@@@")
+        pre = ("ALL_SENSORS", "SPECIAL_COMMANDS", "PRE_PRESSED_STATE")
+        self.assertLess(commands.index(dark), commands.index(pre))
+
     @patch("custom_components.captron_seh11.connector.write_command")
     def test_discovered_buttons_are_persisted_and_individually_controllable(self, write):
         config = {**self.config, "modbus_host": "127.0.0.1"}

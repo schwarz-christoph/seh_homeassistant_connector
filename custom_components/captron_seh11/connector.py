@@ -75,8 +75,11 @@ class Button:
     rotation: str | None = None
     reset_after_press: bool = True
     show_time: bool = False
+    enabled: bool = True
 
     def payload(self, clock_display=None):
+        if not self.enabled:
+            return "DISABLED//COLOFF/SOLID_RING/@@@@"
         quantity, text = display_fields(self.display if clock_display is None else clock_display)
         return "/".join(
             (
@@ -210,14 +213,14 @@ class Connector:
         return True
 
     def apply_button(self, address, button, clock_display=None):
-        if button.show_time and clock_display is None:
+        if button.enabled and button.show_time and clock_display is None:
             clock_display = self.clock().strftime("%H%M")
         if button.configured:
             payload = button.payload(clock_display)
             for offset in ("PRE_BUTTON_MODE", "POST_BUTTON_MODE"):
                 if not self.command(address, "SET_PARAMETER", offset, payload):
                     return False
-        if address not in self.awaiting_reset and not self.pre(address):
+        if (not button.enabled or address not in self.awaiting_reset) and not self.pre(address):
             return False
         if clock_display is None:
             self.applied_clock.pop(address, None)
@@ -228,7 +231,11 @@ class Connector:
     def refresh_clocks(self):
         clock_display = self.clock().strftime("%H%M")
         for address, button in self.buttons.items():
-            if button.show_time and self.applied_clock.get(address) != clock_display:
+            if (
+                button.enabled
+                and button.show_time
+                and self.applied_clock.get(address) != clock_display
+            ):
                 self.apply_button(address, button, clock_display)
 
     def polling(self):
@@ -368,6 +375,7 @@ class Connector:
             value_template="{{ value_json.display }}",
         )
         for field, name in (
+            ("enabled", "Taster aktiv"),
             ("locked", "Berührungssperre"),
             ("reset_after_press", "Nach Berührung zurücksetzen"),
             ("show_time", "Uhrzeit anzeigen"),
@@ -380,7 +388,11 @@ class Connector:
                 state_topic=state_topic,
                 command_topic=f"{self.topic}/set/{address}/{field}",
                 value_template="{{ 'ON' if value_json." + field + " else 'OFF' }}",
-                **({"entity_category": "config"} if field != "locked" else {}),
+                **(
+                    {"entity_category": "config"}
+                    if field in {"reset_after_press", "show_time"}
+                    else {}
+                ),
             )
         self.entity(
             "button",
@@ -521,10 +533,17 @@ class Connector:
                 "PRE_BUTTON_MODE",
                 "ENABLED//COLCYAN/CIRCLE_ANIMATED_CLOCK/@@@@",
             )
+            # Restore inactive presets before switching all buttons to PRE.
+            and all(
+                self.apply_button(address, button)
+                for address, button in self.buttons.items()
+                if not button.enabled
+            )
             and self.pre("ALL_SENSORS")
             and self.command("ALL_SENSORS", "SET_STATUS", "ADDRESS_TO_BE_ASSIGNED", self.pending)
         ):
             self.phase = None
+            self.apply_all()
             self.state("learning", "Anlernbefehl fehlgeschlagen · Verbindung zum Hub prüfen")
             return
         self.learning_status()
@@ -558,8 +577,13 @@ class Connector:
             self.apply_all()
             self.discover_button(address)
             self.state("learning", f"SMC {address} hinzugefügt.")
-        elif self.pending is None and address in self.buttons and not self.buttons[address].locked:
-            if self.buttons[address].reset_after_press:
+        elif (
+            self.pending is None
+            and (button := self.buttons.get(address)) is not None
+            and button.enabled
+            and not button.locked
+        ):
+            if button.reset_after_press:
                 self.pre(address)
             else:
                 self.awaiting_reset.add(address)
@@ -580,16 +604,18 @@ class Connector:
             self.verify()
             return
         address, _, field = path.partition("/")
-        if address not in self.buttons or self.pending is not None:
+        current = self.buttons.get(address)
+        if current is None or self.pending is not None:
             return
         if field == "identify" and value == "PRESS":
-            self.command(address, "SET_STATUS", "SPECIAL_COMMANDS", "SHOW_CURRENT_ADDRESS")
+            if current.enabled:
+                self.command(address, "SET_STATUS", "SPECIAL_COMMANDS", "SHOW_CURRENT_ADDRESS")
             return
         if field == "reset" and value == "PRESS":
             self.pre(address)
             return
         if field == "reset_after_press" and value in {"ON", "OFF"}:
-            button = replace(self.buttons[address], reset_after_press=value == "ON")
+            button = replace(current, reset_after_press=value == "ON")
             if (
                 not button.reset_after_press
                 or address not in self.awaiting_reset
@@ -600,7 +626,7 @@ class Connector:
             return
         if field == "rotation" and value in ROTATIONS:
             if self.rotate(address, value):
-                button = replace(self.buttons[address], rotation=value)
+                button = replace(current, rotation=value)
                 self.save({**self.buttons, address: button}, None)
             self.button_state(address)
             return
@@ -613,13 +639,20 @@ class Connector:
         elif field == "display":
             display_fields(value)
             changes["display"] = value
-        elif field in {"locked", "show_time"} and value in {"ON", "OFF"}:
+        elif field in {"enabled", "locked", "show_time"} and value in {"ON", "OFF"}:
             changes[field] = value == "ON"
         else:
             return
-        button = replace(self.buttons[address], configured=True, **changes)
-        if self.apply_button(address, button):
-            self.save({**self.buttons, address: button}, None)
+        button = replace(current, configured=True, **changes)
+        try:
+            if (not current.enabled and field != "enabled") or self.apply_button(address, button):
+                self.save({**self.buttons, address: button}, None)
+            elif field == "enabled":
+                self.apply_button(address, current)
+        except OSError:
+            if field == "enabled":
+                self.apply_button(address, current)
+            raise
         self.button_state(address)
 
     def receive(self, message):
