@@ -206,10 +206,14 @@ class Connector:
     def pre(self, address):
         if not self.command(address, "SET_STATUS", "SPECIAL_COMMANDS", "PRE_PRESSED_STATE"):
             return False
-        if address == "ALL_SENSORS":
-            self.awaiting_reset.clear()
-        else:
-            self.awaiting_reset.discard(address)
+        changed = (
+            self.awaiting_reset.copy()
+            if address == "ALL_SENSORS"
+            else self.awaiting_reset & {address}
+        )
+        self.awaiting_reset.difference_update(changed)
+        for reset_address in changed:
+            self.button_state(reset_address)
         return True
 
     def apply_button(self, address, button, clock_display=None):
@@ -403,6 +407,15 @@ class Connector:
             command_topic=f"{self.topic}/set/{address}/reset",
         )
         self.entity(
+            "sensor",
+            "press_status",
+            "Berührungsstatus",
+            address,
+            entity_category="diagnostic",
+            state_topic=state_topic,
+            value_template="{{ value_json.press_status }}",
+        )
+        self.entity(
             "button",
             "identify",
             "Adresse anzeigen",
@@ -413,7 +426,16 @@ class Connector:
         self.button_state(address)
 
     def button_state(self, address):
-        self.state(f"{address}/state", json.dumps(asdict(self.buttons[address])))
+        button = self.buttons[address]
+        if not button.enabled:
+            press_status = "Aus"
+        elif button.locked:
+            press_status = "Gesperrt"
+        elif address in self.awaiting_reset:
+            press_status = "Wartet auf Reset"
+        else:
+            press_status = "Bereit"
+        self.state(f"{address}/state", json.dumps({**asdict(button), "press_status": press_status}))
 
     def discover(self):
         self.discover_hub()
@@ -582,11 +604,13 @@ class Connector:
             and (button := self.buttons.get(address)) is not None
             and button.enabled
             and not button.locked
+            and address not in self.awaiting_reset
         ):
             if button.reset_after_press:
                 self.pre(address)
             else:
                 self.awaiting_reset.add(address)
+                self.button_state(address)
             self.client.publish(f"{self.topic}/{address}/press", '{"event_type":"press"}')
         elif self.pending is None and valid_address(address) and address not in self.buttons:
             LOG.info(
@@ -612,7 +636,8 @@ class Connector:
                 self.command(address, "SET_STATUS", "SPECIAL_COMMANDS", "SHOW_CURRENT_ADDRESS")
             return
         if field == "reset" and value == "PRESS":
-            self.pre(address)
+            if not self.pre(address):
+                raise OSError("Der SEH11 hat das Zurücksetzen nicht bestätigt.")
             return
         if field == "reset_after_press" and value in {"ON", "OFF"}:
             button = replace(current, reset_after_press=value == "ON")

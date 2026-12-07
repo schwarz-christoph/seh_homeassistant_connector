@@ -124,20 +124,46 @@ class ConnectorTests(unittest.TestCase):
     def test_press_emits_event_and_waits_for_manual_reset_when_configured(self):
         self.bridge.control("1009/reset_after_press", "OFF")
         self.client.reset_mock()
-        self.bridge.press(
-            {"Address": "1009", "CommandType": "SET_STATUS", "Payload": "POST_PRESSED_STATE"}
-        )
+        press = {"Address": "1009", "CommandType": "SET_STATUS", "Payload": "POST_PRESSED_STATE"}
+        event = f"{self.bridge.topic}/1009/press"
+        state = f"{self.bridge.topic}/1009/state"
+        self.bridge.press(press)
         self.assertFalse(self.commands())
-        self.client.publish.assert_any_call(
-            f"{self.bridge.topic}/1009/press", '{"event_type":"press"}'
+        self.client.publish.assert_any_call(event, '{"event_type":"press"}')
+        self.assertIn(
+            "Wartet auf Reset",
+            [
+                json.loads(call.args[1])["press_status"]
+                for call in self.client.publish.call_args_list
+                if call.args[0] == state
+            ],
         )
+
+        self.client.reset_mock()
+        self.bridge.press(press)
+        self.client.publish.assert_not_called()
 
         self.bridge.clock = Mock(return_value=datetime(2026, 12, 7, 7, 4))
         self.bridge.control("1009/show_time", "ON")
         self.assertNotIn("PRE_PRESSED_STATE", [cmd["Payload"] for cmd in self.commands()])
 
+        with (
+            patch.object(self.bridge, "command", return_value=False),
+            self.assertRaisesRegex(OSError, "Zurücksetzen nicht bestätigt"),
+        ):
+            self.bridge.control("1009/reset", "PRESS")
+        self.client.reset_mock()
+        self.bridge.press(press)
+        self.client.publish.assert_not_called()
+
         self.bridge.control("1009/reset", "PRESS")
         self.assertEqual(self.commands()[-1]["Payload"], "PRE_PRESSED_STATE")
+        self.assertEqual(
+            json.loads(self.client.publish.call_args.args[1])["press_status"], "Bereit"
+        )
+        self.client.reset_mock()
+        self.bridge.press(press)
+        self.client.publish.assert_any_call(event, '{"event_type":"press"}')
         restarted = Connector(self.client, self.config, self.state_path)
         self.assertFalse(restarted.buttons["1009"].reset_after_press)
 

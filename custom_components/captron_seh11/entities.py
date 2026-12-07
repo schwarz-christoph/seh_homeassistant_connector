@@ -13,6 +13,7 @@ from homeassistant.components.select import SelectEntity
 from homeassistant.components.sensor import SensorEntity
 from homeassistant.components.switch import SwitchEntity
 from homeassistant.components.text import TextEntity
+from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.entity import Entity, EntityCategory
 
 
@@ -71,7 +72,10 @@ class CaptronSensor(CaptronEntity, SensorEntity):
 
 class CaptronButton(CaptronEntity, ButtonEntity):
     async def async_press(self):
-        await self.send("PRESS")
+        try:
+            await self.send("PRESS")
+        except OSError as exc:
+            raise HomeAssistantError(str(exc)) from exc
 
 
 class CaptronEvent(CaptronEntity, EventEntity):
