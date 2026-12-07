@@ -325,6 +325,7 @@ class Connector:
                 command_topic=f"{self.topic}/set/{address}/{field}",
                 state_topic=state_topic,
                 value_template="{{ value_json." + field + " }}",
+                **({"entity_category": "config"} if field == "rotation" else {}),
             )
         self.entity(
             "text",
