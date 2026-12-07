@@ -49,13 +49,13 @@ class ConnectorTests(unittest.TestCase):
             self.bridge.control("1009/display", "01234")
             self.assertEqual(self.commands()[0]["Payload"], "ENABLED//COLOFF/SOLID_RING/0123")
             self.client.reset_mock()
-            self.bridge.tick(now + 0.25)
+            self.bridge.tick(now + 0.5)
             self.assertFalse(self.commands())
 
             frames = ("1234", "234@", "34@@", "4@@@", "@@@0", "@@01", "@012", "0123")
             for step, frame in enumerate(frames, start=1):
                 self.client.reset_mock()
-                clock.return_value = now + step * 0.5
+                clock.return_value = now + step
                 self.bridge.tick(clock.return_value)
                 self.assertEqual(
                     self.commands()[0]["Payload"], f"ENABLED//COLOFF/SOLID_RING/{frame}"
