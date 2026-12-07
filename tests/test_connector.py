@@ -55,8 +55,8 @@ class ConnectorTests(unittest.TestCase):
             frames = ("1234", "234@", "34@@", "4@@@", "@@@0", "@@01", "@012", "0123")
             for step, frame in enumerate(frames, start=1):
                 self.client.reset_mock()
-                clock.return_value = now + step
-                self.bridge.tick(now + step)
+                clock.return_value = now + step * 0.5
+                self.bridge.tick(clock.return_value)
                 self.assertEqual(
                     self.commands()[0]["Payload"], f"ENABLED//COLOFF/SOLID_RING/{frame}"
                 )

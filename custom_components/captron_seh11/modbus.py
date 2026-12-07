@@ -5,7 +5,7 @@ import socket
 import struct
 from contextlib import contextmanager
 from itertools import count
-from time import sleep
+from time import monotonic, sleep
 
 from .effects import RING_EFFECTS, ROTATIONS
 
@@ -16,7 +16,8 @@ REGISTERS_PER_BUTTON = 4
 STATUS_SLOTS = 128
 READ_SLOTS = 30
 APPLY_REGISTER = 1020
-APPLY_DELAY = 0.45
+APPLY_POLL_INTERVAL = 0.025
+APPLY_TIMEOUT = 0.6
 
 MODES = {"DISABLED": 0, "ENABLED": 1}
 COLORS = {
@@ -148,7 +149,8 @@ def write_command(host, firmware, address, command_type, offset, payload):
         apply = struct.pack(">BHH", 6, APPLY_REGISTER, 1)
         if request(apply) != apply:
             raise OSError("Der Hub hat den Modbus-Apply-Befehl nicht bestätigt.")
-        # Leave time for the hub to forward this command onto the SMC bus.
-        sleep(APPLY_DELAY)
-        if _read(request, 3, APPLY_REGISTER, 1) != (0,):
-            raise OSError("Der Hub hat den Modbus-Apply-Befehl noch nicht verarbeitet.")
+        deadline = monotonic() + APPLY_TIMEOUT
+        while (status := _read(request, 3, APPLY_REGISTER, 1)) != (0,):
+            if status is None or monotonic() >= deadline:
+                raise OSError("Der Hub hat den Modbus-Apply-Befehl noch nicht verarbeitet.")
+            sleep(APPLY_POLL_INTERVAL)

@@ -31,7 +31,7 @@ class StatusServer(socketserver.StreamRequestHandler):
             offset = start - 110
             values = (0x1000, 24, 1, 0, 0x1001, 33, 1, 0, 0xFFFE, 0, 0, 0)[offset : offset + size]
         elif function == 3 and start == 1020 and size == 1:
-            values = (0,)
+            values = (next(self.server.apply_results, 0),)
         else:
             return bytes((function | 0x80, 2))
         return bytes((function, size * 2)) + struct.pack(f">{size}H", *values)
@@ -42,6 +42,7 @@ class ModbusTests(unittest.TestCase):
         server = socketserver.TCPServer(("127.0.0.1", 0), StatusServer)
         server.requests = []
         server.writes = {}
+        server.apply_results = iter(())
         thread = Thread(target=server.serve_forever)
         thread.start()
         self.addCleanup(server.server_close)
@@ -75,6 +76,13 @@ class ModbusTests(unittest.TestCase):
         modbus.write_command("127.0.0.1", "V0.3.11", "HUB", "SET_PARAMETER", "", "1000/1001")
         self.assertEqual(self.server.writes[1000], (0, 1, 0))
         self.assertEqual(self.server.writes[1100], (2, 4096, 4097))
+
+    def test_waits_until_hub_clears_apply_register(self):
+        self.server.apply_results = iter((1, 1, 0))
+        modbus.write_command(
+            "127.0.0.1", "V0.3.11", "1001", "SET_STATUS", "SPECIAL_COMMANDS", "PRE_PRESSED_STATE"
+        )
+        self.assertEqual(self.server.requests[-3:], [(3, 1020, 1)] * 3)
 
     def test_writes_ring_effects_and_rotation_independently(self):
         for effect, register in (

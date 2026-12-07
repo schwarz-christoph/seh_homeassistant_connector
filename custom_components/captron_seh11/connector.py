@@ -22,7 +22,7 @@ HUB_TIMEOUT = 45
 LEARN_TIMEOUT = 90
 DISPLAY_WIDTH = 4
 MAX_DISPLAY_LENGTH = 64
-SCROLL_INTERVAL = 0.5
+SCROLL_INTERVAL = 0.45
 SCROLL_GAP = DISPLAY_WIDTH - 1
 
 COLORS = {
@@ -301,8 +301,9 @@ class Connector:
         address = self.last_scroll_address = addresses[index]
         button = self.buttons[address]
         offset = (self.scroll_offsets.get(address, -1) + 1) % (len(button.display) + SCROLL_GAP)
-        if not self.apply_button(address, button, scroll_offset=offset):
-            self.next_scroll = monotonic() + SCROLL_INTERVAL
+        started = monotonic()
+        self.apply_button(address, button, scroll_offset=offset)
+        self.next_scroll = started + SCROLL_INTERVAL
 
     def polling(self):
         limit = STATUS_SLOTS if self.modbus_host else MAX_POLLING

@@ -132,7 +132,7 @@ class Runtime:
             mqtt.async_subscribe_connection_status(self.hass, self.connection_changed)
         )
         self.entry.async_on_unload(
-            async_track_time_interval(self.hass, self.tick, timedelta(seconds=1))
+            async_track_time_interval(self.hass, self.tick, timedelta(milliseconds=500))
         )
         await self.connection_changed(mqtt.is_connected(self.hass))
 
@@ -210,7 +210,8 @@ class Runtime:
         await self.run(self.bridge.receive, message)
 
     async def tick(self, _now):
-        await self.run(self.bridge.tick, monotonic())
+        if not self.lock.locked():
+            await self.run(self.bridge.tick, monotonic())
 
     async def connection_changed(self, connected):
         async with self.lock:
