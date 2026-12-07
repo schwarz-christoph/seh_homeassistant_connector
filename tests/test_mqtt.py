@@ -101,10 +101,13 @@ class MQTTTests(unittest.TestCase):
                         expect(
                             command, lambda data: json.loads(data)["Payload"] == "PRE_PRESSED_STATE"
                         )
+                        expect(f"{bridge}/1000/state", lambda data: not json.loads(data)["enabled"])
                         expect(
                             f"{bridge}/1000/press",
                             lambda data: json.loads(data)["event_type"] == "press",
                         )
+                        client.publish(f"{bridge}/set/1000/enabled", "ON")
+                        expect(f"{bridge}/1000/state", lambda data: json.loads(data)["enabled"])
 
                     client.publish(f"{bridge}/set/1000/color", "Grün")
                     expect(command, lambda data: "COLGREEN" in json.loads(data)["Payload"])

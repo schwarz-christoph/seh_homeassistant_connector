@@ -20,7 +20,7 @@ Der Connector liest die Statusregister des Hubs nach dessen MQTT-Verbindung und 
 Ringfarbe, Effekt, Display und Berührungssperre lassen sich je Gerät steuern. Unter **Konfiguration** legt **Drehung** die Ausrichtung des Tasters auf 0° oder 180° fest. **Adresse anzeigen** steht unter **Diagnose**. Diagonalpfeile benötigen laut CAPTRON mindestens SMC-Firmware V5.3.7. Die Suche behält die Adressen und die vorhandene Ring- und Displaykonfiguration bei. Bei der ersten Änderung per Home Assistant übernimmt der Connector die Steuerung dieses Tasters. Mit hinterlegter Hub-IP nutzt er Modbus für die Tasterbefehle und die Polling-Liste. Ohne Hub-IP sendet er diese Befehle über MQTT. Tastendrücke empfängt er in beiden Fällen über MQTT.
 
 - **Taster aktiv** schaltet die Berührungserkennung, den Ring und das Display gemeinsam ein oder aus. Beim Einschalten erscheinen die gespeicherten Anzeigeeinstellungen wieder. Eine zuvor eingeschaltete **Berührungssperre** bleibt aktiv.
-- **Nach Berührung zurücksetzen** leert das Display, schaltet Ring und Uhrzeitanzeige aus und gibt den Taster für die nächste Berührung frei. Die Option ist standardmäßig aktiv. Bei ausgeschalteter Option führt **Taster zurücksetzen** denselben Reset manuell aus. Bis dahin akzeptiert die Integration keine weitere Berührung. Der **Berührungsstatus** unter **Diagnose** zeigt, ob die Integration auf einen Reset wartet.
+- **Nach Berührung zurücksetzen** leert das Display und schaltet Ring, Uhrzeitanzeige und **Taster aktiv** aus. Die Option ist standardmäßig aktiv. Für die nächste Berührung schaltest du **Taster aktiv** wieder ein. Bei ausgeschaltetem Auto-Reset akzeptiert die Integration nach einer Berührung erst wieder eine Eingabe, wenn du **Taster zurücksetzen** drückst. Der **Berührungsstatus** unter **Diagnose** zeigt, ob der Taster ausgeschaltet ist oder auf einen Reset wartet.
 - **Uhrzeit anzeigen** verwendet das vierstellige Format `HHMM`, etwa `0704` für 7:04 Uhr. Die Anzeige wird minütlich aktualisiert. Nach dem Ausschalten erscheint wieder der gespeicherte Displaytext. Die Integration verwendet die Zeitzone von Home Assistant. Der eigenständige Dienst verwendet seine lokale Zeitzone, die sich über `TZ` in `.env` einstellen lässt.
 
 <!-- ha-marketplace:exclude-start -->
@@ -55,7 +55,7 @@ Ringfarbe, Effekt, Display und Berührungssperre lassen sich je Gerät steuern. 
    python main.py
    ```
 
-6. In Home Assistant unter **Einstellungen → Geräte & Dienste → MQTT → Geräte** den Hub öffnen. Sobald seine Verbindung aktiv ist, bei einem vorhandenen Taster zweimal getrennt drücken und bei **Berührung** nachsehen, ob beide Ereignisse ankommen. Anschließend lassen sich Automationen auf dieses Ereignis auslösen.
+6. In Home Assistant unter **Einstellungen → Geräte & Dienste → MQTT → Geräte** den Hub öffnen. Sobald seine Verbindung aktiv ist, einen vorhandenen Taster berühren und das Ereignis unter **Berührung** prüfen. Bei aktivem Auto-Reset vor der nächsten Berührung **Taster aktiv** wieder einschalten. Das Ereignis lässt sich als Auslöser für Automationen verwenden.
 
 Bei einem abweichenden Discovery-Präfix kann `HA_DISCOVERY_PREFIX` in `.env` gesetzt werden. Für TLS `MQTT_TLS=true` und den passenden Broker-Port setzen. Bei einer privaten CA zeigt `MQTT_CA_CERT` auf die CA-Datei. Im Docker-Betrieb muss diese Datei zusätzlich in den Container eingebunden sein.
 <!-- ha-marketplace:exclude-end -->

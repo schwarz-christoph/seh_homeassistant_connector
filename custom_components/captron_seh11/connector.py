@@ -262,11 +262,16 @@ class Connector:
             self.scroll_offsets.pop(address, None)
         return True
 
-    def reset_button(self, address, *, resend=False):
+    def reset_button(self, address, *, deactivate=False):
         current = self.buttons[address]
-        cleared = replace(current, color="Aus", display="", show_time=False, configured=True)
-        if cleared == current and not resend:
-            return self.pre(address)
+        cleared = replace(
+            current,
+            color="Aus",
+            display="",
+            show_time=False,
+            configured=True,
+            enabled=current.enabled and not deactivate,
+        )
 
         try:
             if self.apply_button(address, cleared, rearm=True):
@@ -673,7 +678,7 @@ class Connector:
         ):
             if button.reset_after_press:
                 try:
-                    self.reset_button(address)
+                    self.reset_button(address, deactivate=True)
                 except OSError as exc:
                     LOG.warning(
                         "SMC %s: Anzeige konnte nicht zurückgesetzt werden: %s", address, exc
@@ -706,7 +711,7 @@ class Connector:
                 self.command(address, "SET_STATUS", "SPECIAL_COMMANDS", "SHOW_CURRENT_ADDRESS")
             return
         if field == "reset" and value == "PRESS":
-            if not self.reset_button(address, resend=True):
+            if not self.reset_button(address):
                 raise OSError("Der SEH11 hat das Zurücksetzen nicht bestätigt.")
             return
         if field == "reset_after_press" and value in {"ON", "OFF"}:
