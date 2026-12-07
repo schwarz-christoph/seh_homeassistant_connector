@@ -93,12 +93,14 @@ class ConnectorTests(unittest.TestCase):
             retain=True,
         )
 
-    def test_discovered_buttons_are_persisted_and_individually_controllable(self):
+    @patch("custom_components.captron_seh11.connector.write_command")
+    def test_discovered_buttons_are_persisted_and_individually_controllable(self, write):
         config = {**self.config, "modbus_host": "127.0.0.1"}
         bridge = Connector(self.client, config, self.state_path)
         bridge.ready()
         bridge.mam({"Version": "V0.3.11-1-calf_seh11"})
         self.client.reset_mock()
+        write.reset_mock()
         with patch(
             "custom_components.captron_seh11.connector.read_buttons",
             return_value={f"{address:04X}" for address in range(0x1000, 0x1008)},
@@ -106,16 +108,12 @@ class ConnectorTests(unittest.TestCase):
             bridge.tick(monotonic())
         self.assertIn("1007", bridge.buttons)
         self.assertFalse(bridge.buttons["1007"].configured)
-        commands = [
-            json.loads(call.args[1])
-            for call in self.client.publish.call_args_list
-            if call.args[0].endswith("/Set/Data/Smc")
-        ]
+        commands = [call.args[2:] for call in write.call_args_list]
         self.assertEqual(
-            [cmd["Payload"] for cmd in commands if cmd["Address"] == "HUB"],
-            ["1000/1001/1002/1003/1004/1005"],
+            [payload for address, _, _, payload in commands if address == "HUB"],
+            ["1000/1001/1002/1003/1004/1005/1006/1007/1009"],
         )
-        self.assertFalse(any(cmd["Offset"] == "PRE_BUTTON_MODE" for cmd in commands))
+        self.assertFalse(any(offset == "PRE_BUTTON_MODE" for _, _, offset, _ in commands))
         self.assertTrue(
             any(
                 call.args[0] == f"homeassistant/event/{bridge.hub_id}_1007/press/config"
@@ -125,12 +123,18 @@ class ConnectorTests(unittest.TestCase):
 
         restarted = Connector(self.client, config, self.state_path)
         restarted.mam({"Version": "V0.3.11-1-calf_seh11"})
-        self.client.reset_mock()
-        restarted.control("1007/color", "Grün")
-        commands = [
-            json.loads(call.args[1])
-            for call in self.client.publish.call_args_list
-            if call.args[0].endswith("/Set/Data/Smc")
-        ]
-        self.assertEqual({cmd["Address"] for cmd in commands}, {"1007"})
-        self.assertIn("ENABLED//COLGREEN/SOLID_RING/@@@@", [cmd["Payload"] for cmd in commands])
+        write.reset_mock()
+        restarted.control("1007/display", "123")
+        commands = [call.args[2:] for call in write.call_args_list]
+        self.assertEqual(
+            commands,
+            [
+                ("1007", "SET_PARAMETER", "PRE_BUTTON_MODE", "ENABLED/123/COLOFF/SOLID_RING/"),
+                ("1007", "SET_PARAMETER", "POST_BUTTON_MODE", "ENABLED/123/COLOFF/SOLID_RING/"),
+                ("1007", "SET_STATUS", "SPECIAL_COMMANDS", "PRE_PRESSED_STATE"),
+            ],
+        )
+        write.side_effect = OSError("not connected")
+        with self.assertLogs("custom_components.captron_seh11.connector", level="WARNING"):
+            restarted.control("1007/display", "42")
+        self.assertEqual(restarted.buttons["1007"].display, "123")

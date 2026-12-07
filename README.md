@@ -17,7 +17,7 @@ Bei einem bereits eingerichteten Hub unter **Einstellungen → Geräte & Dienste
 
 Der Connector liest die Statusregister des Hubs nach dessen MQTT-Verbindung und danach jede Minute über Modbus TCP auf Port 502. Jede dort bestätigte SMC-Adresse erscheint als eigenes MQTT-Gerät. Die Adressen und Einstellungen werden gespeichert, sodass die Geräte auch nach einem Neustart verfügbar sind. Der Sensor **Tastererkennung** zeigt das Ergebnis an. Die Suche liest den zuletzt am Hub bekannten Tasterstatus. Taster, die darin noch fehlen, können über den Anlernmodus hinzugefügt werden.
 
-Ringfarbe, Effekt, Display, Berührungssperre und Adressanzeige lassen sich je Gerät steuern. Die Suche behält die Adressen und die vorhandene Ring- und Displaykonfiguration bei. Bei der ersten Änderung per Home Assistant übernimmt der Connector die Steuerung dieses Tasters.
+Ringfarbe, Effekt, Display, Berührungssperre und Adressanzeige lassen sich je Gerät steuern. Die Suche behält die Adressen und die vorhandene Ring- und Displaykonfiguration bei. Bei der ersten Änderung per Home Assistant übernimmt der Connector die Steuerung dieses Tasters. Mit hinterlegter Hub-IP nutzt er Modbus für die Tasterbefehle und die Polling-Liste. Ohne Hub-IP sendet er diese Befehle über MQTT. Tastendrücke empfängt er in beiden Fällen über MQTT.
 
 <!-- ha-marketplace:exclude-start -->
 ## Als eigenständigen Dienst ausführen
@@ -69,7 +69,7 @@ Die Marketplace-Integration speichert Tasterzuordnungen und Einstellungen im Kon
 ## Funktionsumfang und Prüfung
 
 - Die reguläre Berührung wird durch `POST_PRESSED_STATE` ausgelöst. Der Connector setzt den Taster zur nächsten Berührung in `PRE` zurück.
-- Tastendruck-Ereignisse stehen per MQTT-Polling für die ersten sechs Adressen in aufsteigender Reihenfolge zur Verfügung. Beim Anlernen belegt der Kandidat vorübergehend einen Platz. Fernsteuerung ist für alle erkannten Adressen möglich.
+- Mit Modbus-Polling kann der Hub alle erkannten Adressen abfragen, soweit das Modell sie unterstützt. Bei reinem MQTT-Polling stehen Tastendruck-Ereignisse für die ersten sechs Adressen in aufsteigender Reihenfolge zur Verfügung.
 - Die Ringfarbe ist eine Auswahl aus sieben Farben und **Aus**. Ring und Display zeigen in HA die vom Connector gespeicherten Sollwerte, da das SDK für diese Befehle keinen bestätigten Istwert beschreibt. Ein leeres Displayfeld löscht die Anzeige. Eine Zahl zwischen 1 und 9999 wird zentriert, sonst sind bis zu vier 7-Segment-Zeichen möglich.
 - Der Hub wird über `Get/MAM` geprüft. Nach einer erkannten Wiederverbindung sendet der Connector die gespeicherten Einstellungen und das Polling erneut. Der erste Betrieb setzt daher eine Firmware voraus, die auf `Get/MAM` mit Geräteinformationen antwortet.
 - Erste Version für SMC-Taster. Externe LED-Streifen und Langdruck benötigen eigene Hardware-Validierung.

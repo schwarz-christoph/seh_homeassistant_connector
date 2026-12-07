@@ -10,7 +10,7 @@ from pathlib import Path
 from tempfile import NamedTemporaryFile
 from time import monotonic
 
-from .modbus import read_buttons
+from .modbus import STATUS_SLOTS, read_buttons, write_command
 
 LOG = logging.getLogger(__name__)
 MAX_POLLING = 6
@@ -170,6 +170,15 @@ class Connector:
         self.client.publish(f"{self.topic}/{path}", value, qos=1, retain=True)
 
     def command(self, address, command_type, offset, payload):
+        if self.modbus_host:
+            try:
+                write_command(
+                    self.modbus_host, self.firmware, address, command_type, offset, payload
+                )
+            except (OSError, ValueError) as exc:
+                LOG.warning("SMC %s: Modbus-Befehl %s fehlgeschlagen: %s", address, offset, exc)
+                return False
+            return True
         message = {
             "Content": "/Set/Data/Smc",
             "Address": address,
@@ -178,24 +187,28 @@ class Connector:
             "Payload": payload,
         }
         self.client.publish(f"{self.captron}/Set/Data/Smc", json.dumps(message))
+        return True
 
     def pre(self, address):
-        self.command(address, "SET_STATUS", "SPECIAL_COMMANDS", "PRE_PRESSED_STATE")
+        return self.command(address, "SET_STATUS", "SPECIAL_COMMANDS", "PRE_PRESSED_STATE")
 
     def apply_button(self, address, button):
         if button.configured:
             payload = button.payload()
-            self.command(address, "SET_PARAMETER", "PRE_BUTTON_MODE", payload)
-            self.command(address, "SET_PARAMETER", "POST_BUTTON_MODE", payload)
-        self.pre(address)
+            for offset in ("PRE_BUTTON_MODE", "POST_BUTTON_MODE"):
+                if not self.command(address, "SET_PARAMETER", offset, payload):
+                    return False
+        return self.pre(address)
 
     def polling(self):
-        addresses = sorted(self.buttons)[:MAX_POLLING]
+        limit = STATUS_SLOTS if self.modbus_host else MAX_POLLING
+        addresses = sorted(self.buttons)[:limit]
         if self.phase == "verify":
-            addresses = [*addresses[: MAX_POLLING - 1], self.pending]
+            addresses = [*addresses[: limit - 1], self.pending]
         # With an empty registry, leave any polling configured by another client alone.
         if addresses or self.pending is not None:
-            self.command("HUB", "SET_PARAMETER", "", "/".join(addresses) or "0000")
+            return self.command("HUB", "SET_PARAMETER", "", "/".join(addresses) or "0000")
+        return True
 
     def apply_all(self):
         for address, button in self.buttons.items():
@@ -445,15 +458,20 @@ class Connector:
 
         self.phase = "assign"
         self.deadline = monotonic() + LEARN_TIMEOUT
-        self.polling()
-        self.command(
-            "ALL_SENSORS",
-            "SET_PARAMETER",
-            "PRE_BUTTON_MODE",
-            "ENABLED//COLCYAN/CIRCLE_ANIMATED_CLOCK/@@@@",
-        )
-        self.pre("ALL_SENSORS")
-        self.command("ALL_SENSORS", "SET_STATUS", "ADDRESS_TO_BE_ASSIGNED", self.pending)
+        if not (
+            self.polling()
+            and self.command(
+                "ALL_SENSORS",
+                "SET_PARAMETER",
+                "PRE_BUTTON_MODE",
+                "ENABLED//COLCYAN/CIRCLE_ANIMATED_CLOCK/@@@@",
+            )
+            and self.pre("ALL_SENSORS")
+            and self.command("ALL_SENSORS", "SET_STATUS", "ADDRESS_TO_BE_ASSIGNED", self.pending)
+        ):
+            self.phase = None
+            self.state("learning", "Anlernbefehl fehlgeschlagen · Verbindung zum Hub prüfen")
+            return
         self.learning_status()
 
     def verify(self):
@@ -461,8 +479,13 @@ class Connector:
             return
         self.phase = "verify"
         self.deadline = monotonic() + LEARN_TIMEOUT
-        self.apply_button(self.pending, Button(f"SMC {self.pending}", color="Cyan"))
-        self.polling()
+        if not (
+            self.apply_button(self.pending, Button(f"SMC {self.pending}", color="Cyan"))
+            and self.polling()
+        ):
+            self.phase = None
+            self.state("learning", "Testdruck konnte nicht vorbereitet werden")
+            return
         self.learning_status()
 
     def press(self, message):
@@ -518,8 +541,8 @@ class Connector:
         else:
             return
         button = replace(self.buttons[address], configured=True, **changes)
-        self.save({**self.buttons, address: button}, None)
-        self.apply_button(address, button)
+        if self.apply_button(address, button):
+            self.save({**self.buttons, address: button}, None)
         self.button_state(address)
 
     def receive(self, message):
